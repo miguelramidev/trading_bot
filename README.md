@@ -48,13 +48,17 @@ Los comandos `dev:main`, `db:migrate:main` y `db:check:main` apuntan a la rama `
 
 La base guarda solo señales con su contexto de mercado, operaciones y bots abiertos, y el estado de riesgo diario. Las velas no van a la base: el backtest usa una caché local en `data/candles/` (ignorada por git).
 
-Claude Code puede consultar la base de la rama `main` con un MCP de Neon de solo lectura. Cómo se configura y qué permisos tiene: [diseño de TB-24](docs/design/TB-24-base-de-datos-en-la-nube.md).
+Claude Code puede consultar la base de la rama `main` con un MCP de Neon de solo lectura. Cómo se configura y qué permisos tiene: [`docs/neon.md`](docs/neon.md) (paso "Conectar el MCP de Neon").
+
+Guías: [conectar la base en Neon](docs/neon.md) y [dejar el proyecto andando en otra PC](docs/setup.md).
 
 ## Documentación
 
 - [Estrategia](docs/strategy.md): régimen, Grid neutral, DCA, contenido de cada señal y cómo se aprueba una estrategia.
 - [Riesgo y metas](docs/risk-and-goals.md): escalera de metas, reglas de rechazo, tamaño de posición y métricas.
 - [Conexión con Binance](docs/binance.md): endpoints, websockets y límites.
+- [Conectar la base en Neon](docs/neon.md): proyecto, ramas, rol de solo lectura y MCP.
+- [Puesta en marcha en otra PC](docs/setup.md): requisitos, instalación y verificaciones.
 - [CLAUDE.md](CLAUDE.md): reglas del proyecto para Claude Code y la oficina dev-office.
 
 ## Desarrollo con dev-office
