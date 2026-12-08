@@ -10,7 +10,7 @@ Documentación oficial: https://developers.binance.com/docs/derivatives/usds-mar
 ## Al arrancar (REST, `https://fapi.binance.com`)
 
 1. `GET /fapi/v1/exchangeInfo`: filtros de cada par (`tickSize`, `stepSize`, `minNotional`). Se vuelve a pedir una vez al día: los mínimos cambian (por ejemplo, BTCUSDT está hoy en 50 USDT y ETHUSDT en 20 USDT, que con este capital no sirven).
-2. `GET /fapi/v1/klines`: rellenar las velas que falten desde la última guardada (hasta 1500 por pedido, paginando por `startTime`).
+2. `GET /fapi/v1/klines`: pedir al arrancar las velas necesarias para los indicadores; para el backtest, completar la caché local (hasta 1500 por pedido, paginando por `startTime`).
 3. `GET /fapi/v1/premiumIndex`: funding actual de cada par.
 
 Respetar los límites de peso de la API (cabecera `X-MBX-USED-WEIGHT-1m`); ante un 429, esperar lo que diga `Retry-After`.

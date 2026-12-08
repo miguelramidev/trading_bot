@@ -19,7 +19,7 @@ Bot de **señales** de trading para futuros USDⓈ-M de Binance. Analiza el merc
 
 - Node.js ≥ 22.12 (lo pide el SDK de Binance), TypeScript en modo estricto, pnpm.
 - Binance: SDK oficial `@binance/derivatives-trading-usds-futures`, envuelto en `src/exchange/` detrás de una interfaz `ExchangeAdapter`. El resto del código nunca importa el SDK directo.
-- Postgres 16 en Docker Compose, con Drizzle (esquema y migraciones en `src/db/`).
+- Postgres 16 en Neon (plan Free, São Paulo; ramas `main` y `dev`), con Drizzle (esquema y migraciones en `src/db/`). Docker Compose solo para trabajar sin internet.
 - Telegram con grammY. Validación de configuración y `.env` con Zod. Logs con Pino (JSON).
 - Tests con Vitest. Indicadores propios (EMA, ATR, ADX, RSI, Bollinger), con tests contra valores conocidos.
 - Se desarrolla en Windows (WSL2) y macOS; se despliega en un VPS Linux con Docker.
@@ -29,7 +29,7 @@ Bot de **señales** de trading para futuros USDⓈ-M de Binance. Analiza el merc
 ```
 src/
   exchange/    adaptador de Binance: REST + websocket, reconexión, filtros por par
-  market/      velas en memoria, relleno de huecos, guardado en Postgres
+  market/      velas en memoria, relleno de huecos, caché local de velas para el backtest (`data/candles/`)
   indicators/  funciones puras
   regime/      detector de régimen: lateral, tendencia alcista, tendencia bajista
   strategies/  grid-neutral (lateral) y dca (tendencia)
@@ -49,16 +49,19 @@ docs/          estrategia, riesgo, Binance, diseños e investigaciones
 Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por separado.
 
 - Instalar: `pnpm install`
-- Base de datos local: `docker compose up -d db` y `pnpm db:migrate`
+- Base de datos: la rama `dev` de Neon, con las cadenas de `.env`. `pnpm db:migrate` aplica las migraciones y `pnpm db:check` (TB-24) comprueba la conexión y que no falte ninguna. Los comandos `:main` (TB-24: `dev:main`, `db:migrate:main`, `db:check:main`, con `.env.main`, la rama `main` de Neon) los corre solo el CEO.
+- Base local, opcional y solo para trabajar sin internet: `docker compose up -d db` y `pnpm db:migrate`
 - Tests de lo que cambiaste: `pnpm vitest related <archivos> --run --reporter=dot`
 - Suite completa: `pnpm test` (es `vitest run --reporter=dot`, sin watch)
 - Typecheck: `pnpm typecheck` (es `tsc --noEmit --incremental`)
 - Lint de archivos: `pnpm eslint <archivos>`; de todo: `pnpm lint`
 - Arrancar el bot: `pnpm dev` (lee `.env`; por ahora solo valida el entorno y escribe un log; el modo papel llega más adelante)
 - Backtest: `pnpm backtest --strategy <grid|dca> --symbol <PAR> --from <AAAA-MM-DD> --to <AAAA-MM-DD>` (se crea en TB-16)
-- Descargar histórico: `pnpm candles:sync --symbol <PAR> --interval <15m|1h|4h> --from <AAAA-MM-DD>` (se crea en TB-6)
+- Descargar histórico: `pnpm candles:sync --symbol <PAR> --interval <15m|1h|4h> --from <AAAA-MM-DD>` (se crea en TB-6; escribe en la caché local `data/candles/`, ignorada por git, no en la base)
 
-Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan el contenedor de pruebas (`docker compose up -d db-test`).
+Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan PGlite (`tests/helpers/db.ts`). PGlite trae Postgres 19 y Neon usa 16: toda migración se prueba en la rama `dev` de Neon antes de `main`.
+
+La base guarda solo señales con su contexto de mercado, operaciones y bots abiertos, y el estado de riesgo diario; las velas no. En la conexión, el bot exige `sslmode=verify-full` fuera de local (`require` no se acepta); `channel_binding`: postgres.js lo soporta, no hace falta quitarlo (sin probar contra Neon).
 
 ## Convenciones
 
@@ -67,6 +70,7 @@ Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixture
 - Fechas y horas en UTC en el código y la base; en los mensajes de Telegram, `America/Asuncion`.
 - Montos en USDT. Los porcentajes se guardan como fracción (`0.015` = 1,5%) y se muestran como porcentaje.
 - Cada parámetro de estrategia o riesgo va en `src/config/`, con su valor por defecto y su explicación; nada de números mágicos en el código.
+- La base se escribe solo cuando hay un evento, con transacciones cortas, sin consultas periódicas y sin migraciones al arrancar (el plan Free de Neon tiene cuota de cómputo).
 - Toda regla nueva de estrategia o riesgo lleva test, y se documenta en `docs/strategy.md` o `docs/risk-and-goals.md`.
 
 ## Flujo de trabajo
