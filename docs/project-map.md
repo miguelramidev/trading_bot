@@ -8,6 +8,9 @@ Qué hay en cada carpeta y dónde vive cada cosa. Para buscar un nombre puntual,
 | --- | --- | --- |
 | `src/` | Código del bot (TypeScript, ESM) | `src/index.ts` |
 | `src/config/` | Configuración validada con Zod | `src/config/env.ts` |
+| `src/config/regime.ts` | Umbrales y períodos del detector de régimen (ADX, EMA50/200, Bollinger, confirmación y calentamiento), validados con Zod y con su valor por defecto | `src/config/regime.ts` |
+| `src/indicators/` | Indicadores como funciones puras: `ema.ts`, `atr.ts`, `adx.ts`, `rsi.ts`, `bollinger.ts`; devuelven NaN donde no hay datos. `guards.ts`: `at` y `assertPeriod`. Se importan desde `index.ts` | `src/indicators/index.ts` |
+| `src/regime/` | Detector de régimen: `detectRegime` (velas a lecturas de régimen) y `classify` (valores de indicadores a un régimen), en `detector.ts` | `src/regime/index.ts` |
 | `src/db/` | Esquema de Drizzle (todavía sin tablas), migraciones, cliente de base (`client.ts`: `createDb`, `classifyDbError`, `checkMigrations`); `check.ts` (`pnpm db:check`) y `main-guard.ts` (guard de los comandos `:main`) | `src/db/client.ts` |
 | `tests/helpers/` | Helpers de tests; `db.ts`: `createTestDb()` con PGlite en memoria y las migraciones reales | `tests/helpers/db.ts` |
 | `docs/` | Estrategia, riesgo, Binance, investigaciones (`docs/research/`) | `docs/strategy.md` |
@@ -24,8 +27,8 @@ En la raíz: `package.json` (scripts), `tsconfig.json`, `eslint.config.js`, `vit
 Las carpetas se crean en el ticket que las necesita, dentro de `src/`:
 - **Adaptador de Binance (REST y websocket):** `src/exchange/`.
 - **Velas en memoria y caché local (`data/candles/`):** `src/market/`.
-- **Indicadores (funciones puras):** `src/indicators/`.
-- **Detector de régimen:** `src/regime/`.
+- **Indicadores (funciones puras):** `src/indicators/` (existe).
+- **Detector de régimen:** `src/regime/` (existe; umbrales en `src/config/regime.ts`).
 - **Estrategias grid-neutral y dca:** `src/strategies/`.
 - **Reglas de riesgo:** `src/risk/`.
 - **Armado de señales:** `src/signals/`.

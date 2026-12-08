@@ -20,7 +20,7 @@ Se calcula en velas de **4h** cerradas.
 - **Lateral:** ADX(14) < 20 y ancho de las bandas de Bollinger (20, 2) por debajo de su mediana de las últimas 100 velas.
 - **Dudoso:** cualquier otro caso (por ejemplo, ADX entre 20 y 25). No se recomienda nada.
 
-Para no saltar de un régimen a otro con cada vela, un cambio se confirma recién con **2 velas de 4h seguidas** en el régimen nuevo.
+Para no saltar de un régimen a otro con cada vela, un cambio se confirma recién con **2 velas de 4h seguidas** en el régimen nuevo. Aplica a todo cambio (también hacia y desde dudoso); al principio el régimen confirmado es dudoso, y una vela distinta en medio corta la cuenta. Si falta algún dato para calcular un indicador (la EMA200 necesita 200 velas), la vela es dudosa. Además, hasta tener 500 velas (`warmupCandles`, las que carga el mercado al arrancar) el régimen es dudoso: la EMA200 arranca con la SMA de las primeras velas y su valor depende de cuántas se pasen. El bot guarda 1000 velas de 4h por par, así el régimen confirmado tiene margen; con 500 velas justas nunca se confirma nada. El detector rechaza velas con valores no finitos, repetidas, desordenadas o separadas de la anterior por algo distinto de 4h. La mediana del ancho incluye la vela actual y exige 100 anchos válidos.
 
 ## 2. Futures Grid neutral (lateral, TB-8)
 
