@@ -9,7 +9,7 @@ Documentación oficial: https://developers.binance.com/docs/derivatives/usds-mar
 
 ## Al arrancar (REST, `https://fapi.binance.com`)
 
-1. `GET /fapi/v1/exchangeInfo`: filtros de cada par (`tickSize`, `stepSize`, `minNotional`). Se vuelve a pedir una vez al día: los mínimos cambian (por ejemplo, BTCUSDT pasó a 100 USDT y ETHUSDT a 20 USDT, que con este capital no sirven).
+1. `GET /fapi/v1/exchangeInfo`: filtros de cada par (`tickSize`, `stepSize`, `minNotional`). Se vuelve a pedir una vez al día: los mínimos cambian (por ejemplo, BTCUSDT está hoy en 50 USDT y ETHUSDT en 20 USDT, que con este capital no sirven).
 2. `GET /fapi/v1/klines`: rellenar las velas que falten desde la última guardada (hasta 1500 por pedido, paginando por `startTime`).
 3. `GET /fapi/v1/premiumIndex`: funding actual de cada par.
 
@@ -41,7 +41,7 @@ wss://fstream.binance.com/market/stream?streams=solusdt@kline_1h/solusdt@kline_4
 
 - No se encontró una API pública de Binance para crearlos ni leerlos (Bybit y OKX sí la tienen). El bot solo recomienda los parámetros; el CEO los crea desde la app.
 - Los bots usan una cuenta propia (Trading Bots Account), separada de Spot y Futures.
-- Pagando comisiones con BNB hay un 10% de descuento en Futures Grid y Futures DCA.
+- Pagando comisiones con BNB hay un 10% de descuento en Futures Grid y Futures DCA. Solo aplica si hay saldo de BNB en la cuenta de Futuros USDⓈ-M; sin BNB se cobra en USDT, sin descuento.
 - El Take Profit del Futures DCA es un % sobre el precio promedio de entrada.
 
 Revisar el changelog de la API (https://developers.binance.com/docs/derivatives/change-log) antes de tocar `src/exchange/`.
