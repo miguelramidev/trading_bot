@@ -1,0 +1,20 @@
+# Dependencias y build
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Secretos
+.env
+.env.*
+!.env.example
+
+# Datos locales
+data/
+*.log
+
+# Sistema y editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
