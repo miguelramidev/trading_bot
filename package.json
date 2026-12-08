@@ -1,0 +1,35 @@
+{
+  "name": "trading_bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bot de señales de trading para futuros USDⓈ-M de Binance. No opera: solo recomienda.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "tsx --env-file-if-exists=.env src/index.ts",
+    "test": "vitest run --reporter=dot",
+    "typecheck": "tsc --noEmit --incremental",
+    "lint": "eslint .",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "pino": "^10.4.0",
+    "postgres": "^4.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.10.1"
+}

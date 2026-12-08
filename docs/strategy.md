@@ -1,6 +1,6 @@
 # Estrategia
 
-El bot no inventa operaciones: detecta en qué **régimen** está el mercado y, según eso, recomienda uno de los bots de futuros de Binance con parámetros calculados. Todos los valores de este documento son **iniciales**: se ajustan con el backtest (TB-15) y viven en `src/config/`.
+El bot no inventa operaciones: detecta en qué **régimen** está el mercado y, según eso, recomienda uno de los bots de futuros de Binance con parámetros calculados. Todos los valores de este documento son **iniciales**: se ajustan con el backtest (TB-16) y viven en `src/config/`.
 
 | Régimen | Herramienta | Ticket |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ El bot no inventa operaciones: detecta en qué **régimen** está el mercado y, 
 
 Se descartó operar futuros a mano y los grids long y short.
 
-## 1. Detector de régimen (TB-6)
+## 1. Detector de régimen (TB-23)
 
 Se calcula en velas de **4h** cerradas.
 
@@ -77,11 +77,11 @@ Binance no tiene una API pública para crear ni leer los Futures Grid y Futures 
 
 ## 6. Cómo se aprueba una estrategia
 
-En el backtest de 1–2 años (TB-15), con comisiones, funding y slippage:
+En el backtest de 1–2 años (TB-16), con comisiones, funding y slippage:
 
 - Se ajusta en el 70% de los datos y se valida en el 30% restante, sin tocarla.
 - Expectativa positiva en el tramo de validación.
 - Al menos 100 operaciones.
 - Drawdown máximo < 30%.
 
-Después, 4 semanas en papel (TB-16) con expectativa positiva y no peor que la mitad de la del backtest. Si una estrategia no pasa, no se usa con dinero real.
+Después, 4 semanas en papel (TB-17) con expectativa positiva y no peor que la mitad de la del backtest. Si una estrategia no pasa, no se usa con dinero real.

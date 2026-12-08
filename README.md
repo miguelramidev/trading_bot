@@ -26,7 +26,7 @@ Cada señal, tomada o no, queda registrada con su resultado, para medir si el si
 
 - Node.js 22.12 o superior y pnpm
 - Docker (para Postgres)
-- Un bot de Telegram (token de @BotFather)
+- Un bot de Telegram (token de @BotFather): se necesita recién con TB-13 (bot de Telegram), todavía no
 
 No hace falta API key de Binance: los datos de mercado son públicos.
 
@@ -34,10 +34,10 @@ No hace falta API key de Binance: los datos de mercado son públicos.
 
 ```bash
 pnpm install
-cp .env.example .env      # completar el token de Telegram
+cp .env.example .env      # el token de Telegram se completa recién con TB-13
 docker compose up -d db
 pnpm db:migrate
-pnpm dev                  # modo papel: señales sin dinero real
+pnpm dev                  # valida el entorno y escribe un log (el modo papel llega más adelante)
 ```
 
 ## Documentación

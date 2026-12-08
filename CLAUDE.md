@@ -8,7 +8,7 @@ Bot de **señales** de trading para futuros USDⓈ-M de Binance. Analiza el merc
 ## Reglas que no se rompen
 
 1. **El bot no opera.** Prohibido llamar endpoints de tipo `TRADE` (crear, modificar o cancelar órdenes, cambiar apalancamiento o modo de margen) y crear bots en el exchange. Los datos de mercado no necesitan API key; si hace falta leer la cuenta, la key es **solo de lectura**, y el código lo verifica al arrancar.
-2. **Nada de secretos en git.** Keys y tokens van en `.env` (ignorado). `.env.example` lleva solo los nombres de las variables.
+2. **Nada de secretos en git.** Keys y tokens van en `.env` (ignorado). `.env.example` lleva los nombres de las variables y, como mucho, valores de ejemplo que no sean secretos (por ejemplo, la base local); tokens y keys van vacíos.
 3. **Toda señal pasa por `risk/`** antes de salir. Si no cumple las reglas de `docs/risk-and-goals.md`, se rechaza y se registra el motivo. Ninguna señal sale sin stop loss.
 4. **Solo velas cerradas.** Los indicadores y las estrategias se calculan con velas cerradas (`k.x === true`); nunca con la vela en curso.
 5. **Sin mirar el futuro en el backtest.** Una decisión en la vela `t` solo usa datos hasta `t`. Las comisiones, el funding y el slippage siempre se incluyen.
@@ -46,7 +46,7 @@ docs/          estrategia, riesgo, Binance, diseños e investigaciones
 
 ## Comandos
 
-Se crean en TB-20. Cada comando se corre por separado.
+Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por separado.
 
 - Instalar: `pnpm install`
 - Base de datos local: `docker compose up -d db` y `pnpm db:migrate`
@@ -54,9 +54,9 @@ Se crean en TB-20. Cada comando se corre por separado.
 - Suite completa: `pnpm test` (es `vitest run --reporter=dot`, sin watch)
 - Typecheck: `pnpm typecheck` (es `tsc --noEmit --incremental`)
 - Lint de archivos: `pnpm eslint <archivos>`; de todo: `pnpm lint`
-- Bot en modo papel: `pnpm dev`
-- Backtest: `pnpm backtest --strategy <grid|dca> --symbol <PAR> --from <AAAA-MM-DD> --to <AAAA-MM-DD>`
-- Descargar histórico: `pnpm candles:sync --symbol <PAR> --interval <15m|1h|4h> --from <AAAA-MM-DD>`
+- Arrancar el bot: `pnpm dev` (lee `.env`; por ahora solo valida el entorno y escribe un log; el modo papel llega más adelante)
+- Backtest: `pnpm backtest --strategy <grid|dca> --symbol <PAR> --from <AAAA-MM-DD> --to <AAAA-MM-DD>` (se crea en TB-16)
+- Descargar histórico: `pnpm candles:sync --symbol <PAR> --interval <15m|1h|4h> --from <AAAA-MM-DD>` (se crea en TB-6)
 
 Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan el contenedor de pruebas (`docker compose up -d db-test`).
 
