@@ -1,7 +1,7 @@
 # CI simple: instala, lint, typecheck y tests.
 # Se dispara en cada pull request a main y en cada push a main.
-# No despliega nada y no usa secretos: los tests no usan red ni base de datos
-# (cuando existan tests de base de datos, agregar un service container de Postgres).
+# No despliega nada y no usa secretos: los tests no usan red y los de base de datos
+# usan PGlite (en memoria, dentro de Vitest), sin Postgres real ni cadenas de Neon.
 
 name: CI
 

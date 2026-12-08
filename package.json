@@ -13,7 +13,11 @@
     "typecheck": "tsc --noEmit --incremental",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "dev:main": "tsx src/db/main-guard.ts && tsx --env-file=.env.main src/index.ts",
+    "db:migrate": "node --env-file-if-exists=.env ./node_modules/drizzle-kit/bin.cjs migrate",
+    "db:migrate:main": "tsx src/db/main-guard.ts && node --env-file=.env.main ./node_modules/drizzle-kit/bin.cjs migrate",
+    "db:check": "tsx --env-file-if-exists=.env src/db/check.ts",
+    "db:check:main": "tsx src/db/main-guard.ts && tsx --env-file=.env.main src/db/check.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -22,6 +26,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "drizzle-kit": "^0.31.11",

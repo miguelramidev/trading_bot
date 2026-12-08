@@ -17,7 +17,7 @@ Binance (velas por websocket)
    → detector de régimen (lateral / tendencia alcista / tendencia bajista)
    → estrategia (Grid neutral o DCA)
    → reglas de riesgo (stop, pérdida máxima, mínimos del par)
-   → señal por Telegram + registro en Postgres
+   → señal por Telegram + registro en Postgres (Neon)
 ```
 
 Cada señal, tomada o no, queda registrada con su resultado, para medir si el sistema tiene ventaja real.
@@ -25,7 +25,7 @@ Cada señal, tomada o no, queda registrada con su resultado, para medir si el si
 ## Requisitos
 
 - Node.js 22.12 o superior y pnpm
-- Docker (para Postgres)
+- Una cuenta de Neon (plan Free) con la base del proyecto. Docker es opcional: solo para trabajar sin internet
 - Un bot de Telegram (token de @BotFather): se necesita recién con TB-13 (bot de Telegram), todavía no
 
 No hace falta API key de Binance: los datos de mercado son públicos.
@@ -34,11 +34,21 @@ No hace falta API key de Binance: los datos de mercado son públicos.
 
 ```bash
 pnpm install
-cp .env.example .env      # el token de Telegram se completa recién con TB-13
-docker compose up -d db
+cp .env.example .env      # pegar las cadenas de la rama `dev` de Neon; el token de Telegram se completa recién con TB-13
 pnpm db:migrate
+pnpm db:check             # comprueba la conexión y que no falte ninguna migración
 pnpm dev                  # valida el entorno y escribe un log (el modo papel llega más adelante)
 ```
+
+En `.env` van dos cadenas de la misma rama: `DATABASE_URL` (con pooler, la usa el bot) y `DATABASE_URL_UNPOOLED` (directa, la usa `pnpm db:migrate`). El bot exige `sslmode=verify-full` en las dos (Neon también acepta `require`, pero con `require` `pnpm dev` y `pnpm db:migrate` fallan antes de conectar).
+
+Sin internet, alternativa con Postgres local: pegá `postgres://trading:trading@127.0.0.1:5432/trading_bot` en `DATABASE_URL` y en `DATABASE_URL_UNPOOLED`, y corré `docker compose up -d db` y `pnpm db:migrate`.
+
+Los comandos `dev:main`, `db:migrate:main` y `db:check:main` apuntan a la rama `main` de Neon (archivo `.env.main`) y los corre solo el CEO. Antes de correr, un guard falla si la terminal trae variables `DATABASE_URL*` o `DOTENV_CONFIG_*`, o si a `.env.main` le falta alguna de las dos cadenas.
+
+La base guarda solo señales con su contexto de mercado, operaciones y bots abiertos, y el estado de riesgo diario. Las velas no van a la base: el backtest usa una caché local en `data/candles/` (ignorada por git).
+
+Claude Code puede consultar la base de la rama `main` con un MCP de Neon de solo lectura. Cómo se configura y qué permisos tiene: [diseño de TB-24](docs/design/TB-24-base-de-datos-en-la-nube.md).
 
 ## Documentación
 
