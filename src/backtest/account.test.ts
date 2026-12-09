@@ -2,6 +2,7 @@
 // con el depósito, llega a la meta, pausa), pérdidas del día por día UTC y que `win` sea solo neto > 0. Los números esperados están
 // escritos a mano a partir de la escalera del diseño ($20 -> meta $25 -> +$15 -> meta $50).
 import { describe, expect, it } from 'vitest';
+import { evaluateSignal, type RiskSignalSummary } from '../risk/rules.js';
 import {
   createAccount,
   pauseAccount,
@@ -151,6 +152,69 @@ describe('escalera', () => {
     expect(original.todayResults).toEqual([]);
   });
 });
+
+describe('escalera de TB-27: $50 -> $75 -> $100 sin depósitos', () => {
+  const rules50: AccountRules = { fixedCapital: 50, ladderStages: [{ target: 75 }, { target: 100 }], stageDrawdownPause: 0.3 };
+  const closeAt = (account: Account, net: number, at: number): Account => recordClosedTrade(account, { netPnlUsdt: net, closedAt: at }, rules50);
+
+  it('con +$25 sube a la etapa 2 con $75 y sin depósito; con +$24,99 todavía no', () => {
+    const account = closeAt(createAccount('ladder', rules50, D0), 25, D0 + HOUR);
+    expect(account.stageIndex).toBe(1);
+    expect(account.realizedCapital).toBe(75);
+    expect(account.stageStartCapital).toBe(75);
+    expect(account.depositsUsdt).toBe(0);
+    expect(account.stages).toEqual([
+      { stage: 1, start: D0, startCapital: 50, end: D0 + HOUR, endCapital: 75 },
+      { stage: 2, start: D0 + HOUR, startCapital: 75 },
+    ]);
+    expect(closeAt(createAccount('ladder', rules50, D0), 24.99, D0 + HOUR).stageIndex).toBe(0);
+  });
+
+  it('en la etapa 2, llegar a $100 termina en goal_reached sin depósitos', () => {
+    let account = closeAt(createAccount('ladder', rules50, D0), 25, D0 + HOUR);
+    account = closeAt(account, 25, D0 + 2 * HOUR);
+    expect(account.status).toBe('goal_reached');
+    expect(account.realizedCapital).toBe(100);
+    expect(account.depositsUsdt).toBe(0);
+  });
+
+  it('la pausa de la etapa 1 llega a $35 (30% de $50): $35 pausa y $35,01 no', () => {
+    const at35 = closeAt(createAccount('ladder', rules50, D0), -15, D0 + HOUR);
+    const decision = evaluateSignal(signal(35), riskStateOf(at35, 0, D0 + 2 * HOUR));
+    expect(decision).toMatchObject({ ok: false, code: 'stage_drawdown', pause: true });
+    const at3501 = closeAt(createAccount('ladder', rules50, D0), -14.99, D0 + HOUR);
+    expect(evaluateSignal(signal(35.01), riskStateOf(at3501, 0, D0 + 2 * HOUR)).ok).toBe(true);
+  });
+
+  it('en la etapa 2 la pausa se mide desde $75 (a $52,50), no desde $50', () => {
+    const stage2 = closeAt(createAccount('ladder', rules50, D0), 25, D0 + HOUR);
+    const paused = closeAt(stage2, -22.5, D0 + 2 * HOUR);
+    expect(evaluateSignal(signal(52.5), riskStateOf(paused, 0, D0 + 3 * HOUR))).toMatchObject({ code: 'stage_drawdown', pause: true });
+    const fine = closeAt(stage2, -22.4, D0 + 2 * HOUR);
+    expect(evaluateSignal(signal(52.6), riskStateOf(fine, 0, D0 + 3 * HOUR)).ok).toBe(true);
+  });
+
+  it('con una operación abierta, riskStateOf hace que evaluateSignal rechace con max_open_bots', () => {
+    const account = createAccount('ladder', rules50, D0);
+    expect(evaluateSignal(signal(50), riskStateOf(account, 1, D0 + HOUR))).toMatchObject({ ok: false, code: 'max_open_bots' });
+    expect(evaluateSignal(signal(50), riskStateOf(account, 0, D0 + HOUR)).ok).toBe(true);
+  });
+});
+
+function signal(capital: number): RiskSignalSummary {
+  return {
+    strategy: 'single',
+    capital,
+    regime: 'lateral',
+    hasStop: true,
+    maxLossUsdt: capital * 0.01,
+    feesUsdt: 0.01,
+    fundingRate: 0.0001,
+    fundingNotionalUsdt: 100,
+    expectedProfitUsdt: 5,
+    rewardRisk: 2.5,
+  };
+}
 
 describe('pérdidas del día (daily_losses)', () => {
   it('cuenta los resultados del mismo día UTC y no los del día anterior', () => {

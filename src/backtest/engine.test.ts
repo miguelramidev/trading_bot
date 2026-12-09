@@ -354,12 +354,6 @@ describe('bots abiertos y entradas programadas', () => {
     expect(result.trades.map((t) => t.symbol)).toEqual(['AAAUSDT']);
   });
 
-  it('con límite 2 las dos señales se toman (el límite era lo que rechazaba)', () => {
-    const result = runBacktest(data, specFor(bars, { ...both, ...withRisk({ maxOpenBotsBelowThreshold: 2 }) }));
-    expect(result.signals.map((s) => s.outcome)).toEqual(['taken', 'taken']);
-    expect(result.trades.map((t) => t.symbol).sort()).toEqual(['AAAUSDT', 'BBBUSDT']);
-  });
-
   it('el orden de los pares decide cuál se toma', () => {
     const result = runBacktest(data, specFor(bars, { symbols: ['BBBUSDT', 'AAAUSDT'] }));
     expect(result.trades.map((t) => t.symbol)).toEqual(['BBBUSDT']);

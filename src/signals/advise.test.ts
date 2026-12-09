@@ -177,9 +177,9 @@ describe('advise: risk_rejected', () => {
     expect(advise(dcaInput()).kind).toBe('signal');
   });
 
-  it('max_open_bots: con capital de 200 (sobre el umbral de 50) un bot abierto deja pasar y dos rechazan', () => {
-    expect(advise(dcaInput('long', { riskState: { ...okRisk, openBots: 1 } })).kind).toBe('signal');
-    const advice = advise(dcaInput('long', { riskState: { ...okRisk, openBots: 2 } }));
+  it('max_open_bots: con cualquier capital, ninguno abierto deja pasar y uno abierto rechaza', () => {
+    expect(advise(dcaInput('long', { riskState: { ...okRisk, openBots: 0 } })).kind).toBe('signal');
+    const advice = advise(dcaInput('long', { riskState: { ...okRisk, openBots: 1 } }));
     expect(advice).toMatchObject({ kind: 'risk_rejected', code: 'risk:max_open_bots' });
     expect(advice).not.toHaveProperty('pause');
   });

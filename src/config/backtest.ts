@@ -23,7 +23,7 @@ export const backtestConfigSchema = z
     /** Velas de 4h del rango del Grid que se comparan en la optimización (cada una dentro de 30 a 50, como `grid.rangeCandles`). */
     gridRangeCandidates: z.array(z.number().int().min(30).max(50)).min(1).default([30, 40, 50]),
     /** Capital (USDT) de la corrida fija y de la primera etapa de la escalera. */
-    fixedCapital: z.number().positive().default(20),
+    fixedCapital: z.number().positive().default(50),
     /**
      * Escalera de `docs/risk-and-goals.md`: la etapa 1 arranca con `fixedCapital` y termina al llegar a su `target`.
      * Al llegar, se entra en la siguiente (capital realizado + su `deposit`). Al cumplir la última, la corrida termina (`goal_reached`).
@@ -31,7 +31,7 @@ export const backtestConfigSchema = z
     ladderStages: z
       .array(ladderStageSchema)
       .min(1)
-      .default([{ target: 25 }, { deposit: 15, target: 50 }]),
+      .default([{ target: 75 }, { target: 100 }]),
     /** Multiplicador de comisiones y deslizamiento en la corrida de costos ×2. */
     stressCostMultiplier: z.number().gt(1).default(2),
     /** Por debajo de esta cantidad de operaciones, "sin significancia" y `lowSample`. */

@@ -6,7 +6,7 @@ import type { ClosedResult, RiskState } from '../risk/rules.js';
 
 const MS_PER_DAY = 86_400_000;
 
-/** `fixed`: $20 todo el período, sin pausa por drawdown. `ladder`: la escalera de metas con depósitos y pausa al 30%. */
+/** `fixed`: `fixedCapital` todo el período, sin pausa por drawdown. `ladder`: la escalera de `ladderStages`, con pausa por drawdown de la etapa. */
 export type CapitalMode = 'fixed' | 'ladder';
 
 /** Reglas de la cuenta: salen de `BacktestConfig` y `RiskConfig`. */
