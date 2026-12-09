@@ -1,4 +1,4 @@
-// REST de Binance (solo lectura): hora del servidor, exchangeInfo, klines y premiumIndex.
+// REST de Binance (solo lectura): hora del servidor, exchangeInfo, klines, premiumIndex y funding histórico.
 // Envuelve el SDK oficial; valida cada respuesta con Zod, controla el peso y reintenta solo fallas transitorias.
 import {
   DerivativesTradingUsdsFutures,
@@ -11,16 +11,16 @@ import {
 import { z } from 'zod';
 import type { MarketConfig } from '../config/market.js';
 import { sleep, type ServerClock } from './clock.js';
-import { INTERVAL_MS, type Candle, type ExchangeLogger, type Funding, type Interval, type SymbolFilters } from './types.js';
+import { INTERVAL_MS, type Candle, type ExchangeLogger, type Funding, type FundingRateRow, type Interval, type SymbolFilters } from './types.js';
 import type { WeightGate } from './weight-gate.js';
 
 /**
- * Los cuatro métodos de lectura del SDK que usa el bot. Un endpoint TRADE ni siquiera compila:
+ * Los cinco métodos de lectura del SDK que usa el bot. Un endpoint TRADE ni siquiera compila:
  * (regla 1 del CLAUDE.md: el bot no opera).
  */
 export type BinanceReadClient = Pick<
   DerivativesTradingUsdsFutures['restAPI'],
-  'checkServerTime' | 'exchangeInformation' | 'klineCandlestickData' | 'markPrice'
+  'checkServerTime' | 'exchangeInformation' | 'klineCandlestickData' | 'markPrice' | 'getFundingRateHistory'
 >;
 
 /**
@@ -51,6 +51,8 @@ export interface BinanceRest {
   getExchangeInfo(symbols: readonly string[]): Promise<Map<string, SymbolFilters>>;
   getKlines(symbol: string, interval: Interval, opts: { startTime?: number; limit: number }): Promise<Candle[]>;
   getFunding(symbols: readonly string[]): Promise<Map<string, Funding>>;
+  /** Funding histórico (`GET /fapi/v1/fundingRate`, público), ascendente. `startTime` y `endTime` inclusivos; `limit` máximo 1000. */
+  getFundingRateHistory(symbol: string, opts: { startTime: number; endTime: number; limit: number }): Promise<FundingRateRow[]>;
 }
 
 /** Dependencias del cliente REST. */
@@ -82,6 +84,8 @@ function klinesWeight(limit: number): number {
 const WEIGHT_SERVER_TIME = 1;
 const WEIGHT_EXCHANGE_INFO = 1;
 const WEIGHT_PREMIUM_INDEX_ALL = 10;
+// Binance limita fundingRate aparte (500 pedidos/5 min; 100 con limit > 200), fuera del peso por minuto: se cuenta 1.
+const WEIGHT_FUNDING_HISTORY = 1;
 
 const decimal = z
   .string()
@@ -141,6 +145,14 @@ const premiumSchema = z.object({
   lastFundingRate: decimal,
   nextFundingTime: z.number(),
   time: z.number(),
+});
+
+const fundingRateRowSchema = z.object({
+  symbol: z.string(),
+  fundingTime: z.number(),
+  fundingRate: decimal,
+  // Las filas viejas traen markPrice "": es null, nunca 0.
+  markPrice: z.union([z.literal('').transform(() => null), decimal]),
 });
 
 /** Decimales de un texto de Binance: "0.0010" da 3, "1" y "1.000" dan 0. */
@@ -329,6 +341,13 @@ export function createBinanceRest(opts: BinanceRestOptions): BinanceRest {
         result.set(symbol, premiumSchema.parse(raw));
       }
       return result;
+    },
+
+    async getFundingRateHistory(symbol, { startTime, endTime, limit }) {
+      const data = await call(`fundingRate ${symbol}`, WEIGHT_FUNDING_HISTORY, () =>
+        client.getFundingRateHistory({ symbol, startTime, endTime, limit }),
+      );
+      return z.array(fundingRateRowSchema).parse(data);
     },
   };
 }

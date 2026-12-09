@@ -34,10 +34,11 @@ src/
   regime/      detector de régimen: lateral, tendencia alcista, tendencia bajista
   strategies/  grid-neutral (lateral) y dca (tendencia)
   risk/        tamaño, apalancamiento, reglas de rechazo, límites diarios
-  signals/     arma la señal: parámetros, razones, puntaje, bloque "Configurar en Binance"
+  signals/     arma la señal: `advise` (régimen → plan → resumen → reglas de `risk/`, función pura que usan el backtest y, más adelante, el bot en vivo); después, razones, puntaje y bloque "Configurar en Binance"
   notifier/    bot de Telegram (mensajes, botones, comandos)
   tracking/    bots abiertos, alertas de cierre, resultados
-  backtest/    motor de backtest; reutiliza strategies/ y risk/
+  metrics/     métricas de operaciones cerradas y conteo de señales: funciones puras, las mismas para backtest, papel y real
+  backtest/    motor de backtest, estudio e informe; reutiliza `signals/`, `strategies/` y `risk/` (guía en `docs/backtest.md`)
   db/          esquema y migraciones
   config/      configuración validada con Zod
 tests/         tests de integración (los unitarios van junto al archivo: *.test.ts)
@@ -56,8 +57,9 @@ Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por se
 - Typecheck: `pnpm typecheck` (es `tsc --noEmit --incremental`)
 - Lint de archivos: `pnpm eslint <archivos>`; de todo: `pnpm lint`
 - Arrancar el bot: `pnpm dev` (lee `.env`; se conecta a Binance, carga las velas y loguea `market_ready` y `candle_closed`; Ctrl+C lo cierra; el modo papel llega más adelante)
-- Backtest: `pnpm backtest --strategy <grid|dca> --symbol <PAR> --from <AAAA-MM-DD> --to <AAAA-MM-DD>` (se crea en TB-16)
 - Descargar histórico: `pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>] [--interval <15m|1h|4h>]` (escribe en la caché SQLite local `data/candles/candles.db`, ignorada por git, no en la base; guía en `docs/candles.md`)
+- Descargar funding y filtros de los pares: `pnpm funding:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]` (misma caché; el backtest los necesita)
+- Backtest (TB-16): `pnpm backtest --strategy <grid|dca|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD> [--mode study|single] [--dca-tp <fracción>] [--grid-range <30-50>] [--capital fixed|ladder]` (lee solo la caché local, sin red; antes hacen falta `candles:sync --from <desde − 170 días>` y `funding:sync --from <desde − 1 día>`; escribe el JSON en `data/backtest/`, ignorada por git; `--dca-tp`, `--grid-range` y `--capital` solo con `--mode single`; guía en `docs/backtest.md`)
 
 Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan PGlite (`tests/helpers/db.ts`). PGlite trae Postgres 19 y Neon usa 16: toda migración se prueba en la rama `dev` de Neon antes de `main`.
 

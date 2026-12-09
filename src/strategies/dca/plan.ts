@@ -8,6 +8,7 @@ import { defaultRiskConfig, type RiskConfig } from '../../config/risk.js';
 import type { SymbolFilters } from '../../exchange/types.js';
 import { calculatePositionSize, type Side } from '../../risk/position-size.js';
 import { detectPullback, type PullbackEntry } from './entry.js';
+import { armDcaOrders, dcaLevels, dcaStopPrice, dcaTakeProfitPrice } from './levels.js';
 import { clean, snap } from './round.js';
 import { computeStop, type StopLevels } from './stop.js';
 import { candlesProblem } from './validate.js';
@@ -52,9 +53,9 @@ function isPositiveFinite(value: number): boolean {
 function orderPrices(ctx: AttemptContext, n: number): number[] {
   const sign = ctx.side === 'long' ? -1 : 1;
   const { tickSize, tickDecimals } = ctx.filters;
-  return Array.from({ length: n + 1 }, (_, k) =>
-    snap(ctx.entry * (1 + (k === 0 ? -sign * ctx.risk.slippageRate : sign * k * ctx.deviation)), tickSize, tickDecimals, ctx.side === 'long' ? 'up' : 'down'),
-  );
+  const base = snap(ctx.entry * (1 - sign * ctx.risk.slippageRate), tickSize, tickDecimals, ctx.side === 'long' ? 'up' : 'down');
+  const { dcaPrices } = dcaLevels(ctx.side, ctx.entry, { priceDeviation: ctx.deviation, stopLossPct: ctx.stopPct, maxDcaOrders: n }, ctx.filters);
+  return [base, ...dcaPrices];
 }
 
 /** Pesos de margen: base 1, DCA k = multiplicador^k (la DCA 1 ya vale multiplicador × base, la DCA k, DCA 1 × multiplicador^(k−1)). */
@@ -73,20 +74,6 @@ function orderMargins(base: number, dca1: number, n: number, multiplier: number)
 /** Pérdida de una orden si toca el stop, con comisión de entrada y de salida. */
 function lossIfStopped(quantity: number, price: number, stop: number, feeRate: number): number {
   return quantity * (Math.abs(price - stop) + feeRate * (price + stop));
-}
-
-/** Órdenes que arma Binance con esos márgenes: cantidad = margen × apalancamiento / precio, truncada al `stepSize`. */
-function buildOrders(
-  margins: readonly number[],
-  prices: readonly number[],
-  leverage: number,
-  filters: SymbolFilters,
-): DcaOrder[] {
-  return margins.map((margin, k) => {
-    const price = at(prices, k);
-    const quantity = snap((margin * leverage) / price, filters.stepSize, filters.stepDecimals, 'down');
-    return { kind: k === 0 ? 'base' : 'dca', index: k, price, quantity, notional: clean(quantity * price), margin: clean(margin) };
-  });
 }
 
 /** Órdenes que no cumplen `minQty` o `minNotional` (con la cantidad truncada), cada una con su rechazo. */
@@ -132,7 +119,7 @@ function chooseLayout(ctx: AttemptContext, n: number, prices: readonly number[],
   const idealDca1 = idealBase * config.amountMultiplier;
   const layoutOf = (base: number, dca1: number): Layout => {
     const margins = orderMargins(base, dca1, n, config.amountMultiplier);
-    return { margins, orders: buildOrders(margins, prices, leverage, filters) };
+    return { margins, orders: armDcaOrders(margins, prices, leverage, filters) };
   };
 
   let layout = layoutOf(floor2(idealBase), floor2(idealDca1));
@@ -194,8 +181,7 @@ function attempt(ctx: AttemptContext, n: number): PlanBody | Rejection {
   const finalCheck = calculatePositionSize({ capital: ctx.capital, entry: worstCaseAveragePrice, stop: stopFill, side, filters, config: risk });
   if (!finalCheck.ok) return { code: finalCheck.code, reason: `Con ${n} órdenes DCA: ${finalCheck.reason}` };
 
-  const tp = config.takeProfitPct * (side === 'long' ? 1 : -1);
-  const tpPrice = (from: number) => snap(from * (1 + tp), filters.tickSize, filters.tickDecimals, 'nearest');
+  const tpPrice = (from: number) => dcaTakeProfitPrice(side, from, config.takeProfitPct, filters);
 
   return {
     side,
@@ -322,12 +308,7 @@ export function buildDcaPlan(
   // Los campos de la app llevan `fieldPctDecimals` decimales: todo se calcula desde esos valores ya redondeados.
   const fieldStep = 10 ** -config.fieldPctDecimals;
   const stopPct = snap(Math.abs(entry - stop.stopPrice) / entry, fieldStep, config.fieldPctDecimals, 'down');
-  const fieldStopPrice = snap(
-    entry * (1 + (side === 'long' ? -stopPct : stopPct)),
-    filters.tickSize,
-    filters.tickDecimals,
-    side === 'long' ? 'down' : 'up',
-  );
+  const fieldStopPrice = dcaStopPrice(side, entry, stopPct, filters);
   if (wrongSide(fieldStopPrice)) {
     return reject('invalid_stop', `El Stop Loss % (${stopPct}) redondeado a ${config.fieldPctDecimals} decimales deja el stop sobre la entrada.`);
   }

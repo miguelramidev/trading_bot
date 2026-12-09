@@ -9,6 +9,10 @@ export const candleCacheConfigSchema = z.strictObject({
   earliestFrom: z.iso.date().default('2019-09-01'),
   /** Velas por pedido de `getKlines` al descargar (Binance entrega hasta 1500; con 1000 el pedido pesa poco). */
   pageSize: z.number().int().positive().max(1500).default(1000),
+  /** Filas por pedido de funding histórico al descargar (1000 es el máximo de Binance). */
+  fundingPageSize: z.number().int().positive().max(1000).default(1000),
+  /** Separación máxima (ms) entre dos cobros de funding seguidos antes de contarla como hueco: 8 h (el intervalo más largo) más 1 h de margen. */
+  maxFundingGapMs: z.number().int().positive().default(9 * 60 * 60 * 1000),
 });
 
 /** Configuración de la caché ya validada. */

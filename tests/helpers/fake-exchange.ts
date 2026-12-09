@@ -1,4 +1,4 @@
-// ExchangeAdapter falso para probar src/market/ y src/app.ts sin red. Filtros y funding salen de tests/fixtures/binance/;
+// ExchangeAdapter falso para probar src/market/ y src/app.ts sin red. Filtros y funding (actual e histórico) salen de tests/fixtures/binance/;
 // las velas del REST se cargan a mano y el test dispara a mano velas del websocket, cortes y reconexiones.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,6 +7,7 @@ import {
   type Candle,
   type ExchangeAdapter,
   type Funding,
+  type FundingRateRow,
   type Interval,
   type KlineHandlers,
   type KlineSubscription,
@@ -161,6 +162,22 @@ export function createFakeExchange(): FakeExchange {
         });
       }
       return Promise.resolve(result);
+    },
+
+    getFundingRateHistory(symbol, { startTime, endTime, limit }) {
+      const raw = readFixture<{ symbol: string; fundingTime: number; fundingRate: string; markPrice: string }[]>(
+        'fundingRate-SOLUSDT.json',
+      );
+      const rows = raw
+        .filter((r) => r.symbol === symbol && r.fundingTime >= startTime && r.fundingTime <= endTime)
+        .slice(0, limit)
+        .map((r): FundingRateRow => ({
+          symbol: r.symbol,
+          fundingTime: r.fundingTime,
+          fundingRate: Number(r.fundingRate),
+          markPrice: r.markPrice === '' ? null : Number(r.markPrice),
+        }));
+      return Promise.resolve(rows);
     },
 
     async getKlines(symbol, interval, opts) {

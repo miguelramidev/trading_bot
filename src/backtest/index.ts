@@ -1,0 +1,27 @@
+// Backtest de TB-16: simuladores de posición (parte 5), datos, línea de régimen, cuenta y motor (parte 6). estudio e informe (parte 7).
+export { feeUsdt, fundingPaymentUsdt, marketFillPrice, scaleCosts, sideSign } from './costs.js';
+export { applyDcaFunding, closeDcaAtClose, closeDcaAtOpen, markDcaToMarket, openDca, stepDca } from './dca-sim.js';
+export { applyGridFunding, closeGridAtClose, closeGridAtOpen, markGridToMarket, openGrid, stepGrid } from './grid-sim.js';
+export { createAccount, pauseAccount, recordClosedTrade, riskStateOf, signalCapital } from './account.js';
+export type { Account, AccountRules, CapitalMode, StageRecord } from './account.js';
+export { assembleSymbolData, loadBacktestData, FUNDING_LOOKBACK_MS } from './data.js';
+export type { BacktestData, DataRequest, RawSymbolData, SymbolData } from './data.js';
+export { runBacktest } from './engine.js';
+export type { BacktestTrade, PlanStats, RunEndReason, RunResult, RunSpec } from './engine.js';
+export { choosePlateau, costsOf, runSingle, runStudy, splitPeriod } from './study.js';
+export type { Approval, DcaDetail, GridDetail, OptimizationRow, Period, PlateauChoice, RunSummary, StudyConfigs, StudyRequest, StudyResult, StudyStrategy } from './study.js';
+export { FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson } from './report.js';
+export type { JsonReport, ReportMeta } from './report.js';
+export { buildRegimeTimeline, segmentStarts } from './regime-timeline.js';
+export type {
+  ClosedPosition,
+  Costs,
+  DcaPosition,
+  ExitReason,
+  FundingCharge,
+  GridPosition,
+  PendingOrder,
+  Position,
+  SimCandle,
+  StepResult,
+} from './types.js';

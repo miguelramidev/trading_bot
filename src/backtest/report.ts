@@ -1,0 +1,313 @@
+// Informe del backtest (TB-16, docs/design/TB-16-backtest.md secciones 7 y 9 y "CLI (contrato)"): arma el JSON (`schemaVersion` 1) y
+// las tablas de consola a partir del resultado del estudio o de una corrida suelta. Funciones puras: la hora y la ruta del archivo las
+// pone el comando. Fechas en UTC (ISO 8601 en el JSON; AAAA-MM-DD en las tablas); montos en USDT; porcentajes como fracción en el JSON
+// y como porcentaje en las tablas.
+import type { RegimeConfig } from '../config/regime.js';
+import type { Metrics, SignalSummary } from '../metrics/index.js';
+import type { BacktestData } from './data.js';
+import type { Approval, OptimizationRow, RunSummary, StudyConfigs, StudyResult } from './study.js';
+import type { Costs } from './types.js';
+
+/** Versión del formato del JSON. */
+export const REPORT_SCHEMA_VERSION = 1;
+
+/** Aclaración obligatoria del informe: qué mide el backtest y qué no (decisión del CEO). */
+export const WHAT_IT_MEASURES =
+  'Mide el sistema solo: se toman todas las señales que pasan risk/, sin elegir. ' +
+  'No mide las decisiones del CEO: en papel y real el CEO elige qué señales tomar, y ese resultado puede ser mejor o peor que este.';
+
+/** Reglas de llenado resumidas (sección 4 del diseño), para que el JSON se entienda solo. */
+export const FILL_RULES =
+  'Las decisiones se toman al cierre de la vela y se ejecutan en la apertura de la siguiente, a mercado con deslizamiento y comisión taker. ' +
+  'Las órdenes límite del DCA se llenan solo si el precio las atraviesa. Si el stop y el take profit caen en la misma vela, gana el stop; ' +
+  'si la apertura salta más allá del stop, se sale en la apertura. En el Grid, una vela hace como máximo un ciclo por intervalo y se toma el peor de los dos recorridos. ' +
+  'El funding se cobra en cada liquidación con signo, sobre la posición abierta.';
+
+/** Lo que el JSON necesita además de los resultados. */
+export interface ReportMeta {
+  /** Momento de la corrida (ms UTC); lo pasa el comando. */
+  createdAt: number;
+  /** Los argumentos del comando tal como se escribieron. */
+  command: { strategy: string; symbol: string; from: string; to: string; mode: 'study' | 'single'; capital?: string };
+  data: BacktestData;
+  configs: StudyConfigs & { regime: RegimeConfig };
+  /** Costos base de la corrida (sin multiplicar). */
+  costs: Costs;
+}
+
+/** Objeto JSON del informe. */
+export type JsonReport = Record<string, unknown>;
+
+const DAY_MS = 86_400_000;
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+const isoSeconds = (ms: number): string => iso(ms).replace(/\.\d{3}Z$/, 'Z');
+const day = (ms: number): string => iso(ms).slice(0, 10);
+
+// --- JSON ---
+
+/** Un punto por día UTC (el último patrimonio del día), para que el archivo no pese. */
+function equityDaily(summary: RunSummary): { t: string; equity: number }[] {
+  const lastOfDay = new Map<number, { t: number; equity: number }>();
+  for (const point of summary.equity) lastOfDay.set(Math.floor(point.t / DAY_MS), { t: point.t, equity: point.equityUsdt });
+  return [...lastOfDay.values()].map((p) => ({ t: iso(p.t), equity: p.equity }));
+}
+
+/** `RunReport` del diseño: una corrida completa lista para guardar. */
+export function runReportJson(summary: RunSummary): JsonReport {
+  return {
+    params: summary.params,
+    capitalMode: summary.capitalMode,
+    period: { from: iso(summary.period.from), to: iso(summary.period.to) },
+    endReason: summary.endReason,
+    finalCapital: summary.finalCapital,
+    metrics: summary.metrics,
+    signals: summary.signals,
+    planStats: summary.planStats,
+    dcaDetail: summary.dcaDetail,
+    gridDetail: summary.gridDetail,
+    stageDrawdownWouldPauseAt: summary.stageDrawdownWouldPauseAt === null ? null : iso(summary.stageDrawdownWouldPauseAt),
+    entriesDropped: summary.dataNotes.entriesDropped,
+    ...(summary.ladderStages === null ? {} : { stages: stagesJson(summary) }),
+    trades: summary.trades.map((t) => ({ ...t, openedAt: iso(t.openedAt), closedAt: iso(t.closedAt) })),
+    equityDaily: equityDaily(summary),
+  };
+}
+
+function stagesJson(summary: RunSummary): JsonReport[] {
+  return (summary.ladderStages ?? []).map((s) => ({
+    stage: s.stage,
+    start: iso(s.start),
+    startCapital: s.startCapital,
+    end: s.end === undefined ? null : iso(s.end),
+    endCapital: s.endCapital ?? null,
+  }));
+}
+
+function dataJson(data: BacktestData, fundingMarkFallbacks: Record<string, number>): JsonReport {
+  const entries = Object.entries(data).map(([symbol, d]) => [
+    symbol,
+    {
+      historyFrom: d.candles1h[0] === undefined ? null : iso(d.candles1h[0].openTime),
+      candles1h: d.candles1h.length,
+      candles4h: d.candles4h.length,
+      candleGaps: { '1h': d.candleGaps['1h'].map(gapJson), '4h': d.candleGaps['4h'].map(gapJson) },
+      fundingRows: d.funding.length,
+      fundingGaps: d.fundingGaps.map(gapJson),
+      fundingMarkFallbacks: fundingMarkFallbacks[symbol] ?? 0,
+    },
+  ]);
+  return Object.fromEntries(entries) as JsonReport;
+}
+
+function gapJson(gap: { from: number; to: number; kind?: string }): JsonReport {
+  return { from: iso(gap.from), to: iso(gap.to), ...(gap.kind === undefined ? {} : { kind: gap.kind }) };
+}
+
+function assumptionsJson(meta: ReportMeta): JsonReport {
+  const filters = Object.entries(meta.data).map(([symbol, d]) => [
+    symbol,
+    { tickSize: d.filters.tickSize, stepSize: d.filters.stepSize, minQty: d.filters.minQty, minNotional: d.filters.minNotional, fetchedAt: iso(d.filtersFetchedAt) },
+  ]);
+  const { grid, dca, risk, backtest, regime } = meta.configs;
+  return { filters: Object.fromEntries(filters), costs: meta.costs, configs: { grid, dca, risk, regime, backtest }, fillRules: FILL_RULES };
+}
+
+function baseJson(meta: ReportMeta, fundingMarkFallbacks: Record<string, number>): JsonReport {
+  return {
+    schemaVersion: REPORT_SCHEMA_VERSION,
+    createdAt: isoSeconds(meta.createdAt),
+    command: meta.command,
+    whatItMeasures: WHAT_IT_MEASURES,
+    assumptions: assumptionsJson(meta),
+    data: dataJson(meta.data, fundingMarkFallbacks),
+  };
+}
+
+function optimizationJson(rows: readonly OptimizationRow[], key: string): JsonReport[] {
+  return rows.map((r) => ({ [key]: r.value, metrics: r.metrics, plateauScore: r.plateauScore, eligible: r.eligible }));
+}
+
+function pairJson(pair: { base: RunSummary; costsX2: RunSummary } | undefined): JsonReport | undefined {
+  return pair === undefined ? undefined : { base: runReportJson(pair.base), costsX2: runReportJson(pair.costsX2) };
+}
+
+/** JSON del estudio completo (`schemaVersion` 1, formato del diseño). */
+export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
+  const { validation } = study;
+  return {
+    ...baseJson(meta, study.ladder.dataNotes.fundingMarkFallbacks),
+    split: {
+      optimization: { from: iso(study.split.optimization.from), to: iso(study.split.optimization.to) },
+      validation: { from: iso(study.split.validation.from), to: iso(study.split.validation.to) },
+    },
+    optimization: {
+      dca: optimizationJson(study.optimization.dca, 'takeProfitPct'),
+      grid: optimizationJson(study.optimization.grid, 'rangeCandles'),
+      chosen: study.optimization.chosen,
+    },
+    validation: {
+      ...(validation.dca === undefined ? {} : { dca: pairJson(validation.dca) }),
+      ...(validation.grid === undefined ? {} : { grid: pairJson(validation.grid) }),
+      ...(validation.combined === undefined ? {} : { combined: runReportJson(validation.combined) }),
+    },
+    ladder: runReportJson(study.ladder),
+    approval: study.approval,
+  };
+}
+
+/** JSON de una corrida suelta (`--mode single`): el mismo encabezado y un solo `run`. */
+export function singleJson(run: RunSummary, meta: ReportMeta): JsonReport {
+  return { ...baseJson(meta, run.dataNotes.fundingMarkFallbacks), run: runReportJson(run) };
+}
+
+// --- Tablas de consola ---
+
+function table(headers: readonly string[], rows: readonly (readonly string[])[]): string {
+  const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length)));
+  const line = (cells: readonly string[]): string => cells.map((c, i) => c.padEnd(widths[i] ?? 0)).join('  ').trimEnd();
+  return [line(headers), line(widths.map((w) => '-'.repeat(w))), ...rows.map(line)].join('\n');
+}
+
+const pct = (fraction: number): string => `${(fraction * 100).toFixed(1)}%`;
+const usdt = (value: number): string => value.toFixed(3);
+const profitFactor = (value: number | null): string => (value === null ? 'sin pérdidas' : value.toFixed(2));
+
+function metricsCells(m: Metrics): string[] {
+  return [
+    String(m.n),
+    pct(m.winRate),
+    usdt(m.avgWinUsdt),
+    usdt(m.avgLossUsdt),
+    usdt(m.expectancyUsdt),
+    pct(m.expectancyPctCapital),
+    m.expectancyR.toFixed(3),
+    profitFactor(m.profitFactor),
+    pct(m.maxDrawdownPct),
+    String(m.longestLosingStreak),
+    usdt(m.feesUsdt),
+    usdt(m.fundingUsdt),
+  ];
+}
+
+const METRIC_HEADERS = ['n', 'Aciertos', 'Ganancia prom.', 'Pérdida prom.', 'Exp. USDT', 'Exp. %', 'Exp. R', 'PF', 'DD', 'Racha', 'Comisiones', 'Funding'];
+
+const insignificant = (m: Metrics): string => (m.significant ? '' : 'sin significancia');
+
+function optimizationTable(label: string, rows: readonly OptimizationRow[], chosen: number | null, lowSample: boolean, format: (v: number) => string): string {
+  if (rows.length === 0) return '';
+  const body = rows.map((r) => {
+    const notes = [r.value === chosen ? (lowSample ? 'elegido (por defecto, pocas operaciones)' : 'elegido') : '', insignificant(r.metrics)];
+    return [format(r.value), String(r.metrics.n), pct(r.metrics.winRate), usdt(r.metrics.expectancyUsdt), usdt(r.plateauScore), notes.filter(Boolean).join('; ')];
+  });
+  return `${label}\n${table(['Valor', 'n', 'Aciertos', 'Exp. USDT', 'Meseta', 'Nota'], body)}`;
+}
+
+function verdict(approval: Approval | undefined): string {
+  if (approval === undefined) return '-';
+  const failed = [
+    approval.expectancyPositive ? '' : 'expectativa <= 0',
+    approval.drawdownBelowMax ? '' : 'drawdown alto',
+    approval.minTrades ? '' : `pocas operaciones (${approval.trades})`,
+  ].filter(Boolean);
+  return approval.pass ? 'APROBADA' : `NO (${failed.join(', ')})`;
+}
+
+function validationTable(study: StudyResult): string {
+  const rows: string[][] = [];
+  for (const strategy of ['dca', 'grid'] as const) {
+    const pair = study.validation[strategy];
+    if (pair === undefined) continue;
+    const m = pair.base.metrics.all;
+    rows.push([strategy, ...metricsCells(m), usdt(pair.costsX2.metrics.all.expectancyUsdt), verdict(study.approval[strategy]), insignificant(m)]);
+  }
+  const combined = study.validation.combined;
+  if (combined !== undefined) rows.push(['combinada', ...metricsCells(combined.metrics.all), '-', '-', insignificant(combined.metrics.all)]);
+  return table(['Estrategia', ...METRIC_HEADERS, 'Exp. USDT x2', 'Veredicto', 'Nota'], rows);
+}
+
+function signalsLines(label: string, run: RunSummary): string {
+  const s: SignalSummary = run.signals;
+  const codes = Object.entries(s.rejected).sort((a, b) => b[1] - a[1]);
+  const header = `${label}: emitidas ${s.emitted}, tomadas ${s.taken}, huecos saltados ${s.skippedGap}`;
+  const body = codes.length === 0 ? '  sin rechazos' : table(['Rechazo', 'Cantidad'], codes.map(([code, n]) => [code, String(n)])).replace(/^/gm, '  ');
+  return `${header}\n${body}\n${minimumLine(run)}\n  Señales tomadas que no se abrieron (hueco o fin del período): ${run.dataNotes.entriesDropped}`;
+}
+
+const total = (histogram: Record<number, number>): number => Object.values(histogram).reduce((a, b) => a + b, 0);
+
+/** Con el capital de la corrida, cuántos planes salen con el mínimo de grillas / órdenes DCA. */
+function minimumLine(run: RunSummary): string {
+  const { planStats } = run;
+  const parts = [
+    run.params.strategies.includes('grid') ? `Grid con el mínimo de grillas: ${planStats.gridsAtMin} de ${total(planStats.gridsHistogram)}` : '',
+    run.params.strategies.includes('dca') ? `DCA con el mínimo de órdenes: ${planStats.dcaAtMin} de ${total(planStats.dcaOrderCountHistogram)}` : '',
+  ].filter(Boolean);
+  return `  ${parts.join('; ')}`;
+}
+
+function pauseLine(run: RunSummary): string {
+  const drop = pct(run.stageDrawdownPause);
+  return run.stageDrawdownWouldPauseAt === null
+    ? `La caída del ${drop} no habría pausado el bot.`
+    : `La caída del ${drop} habría pausado el bot el ${day(run.stageDrawdownWouldPauseAt)} (no se pausó).`;
+}
+
+const END_REASONS: Record<RunSummary['endReason'], string> = {
+  end_of_data: 'terminó el período',
+  paused: 'se pausó por la caída de la etapa',
+  goal_reached: 'llegó a la meta final',
+};
+
+function ladderLines(run: RunSummary): string {
+  const stages = (run.ladderStages ?? []).map((s) => {
+    const end = s.end === undefined ? 'sigue abierta' : `${day(s.end)}, $${(s.endCapital ?? 0).toFixed(2)}`;
+    return `  Etapa ${s.stage}: ${day(s.start)} ($${s.startCapital.toFixed(2)}) -> ${end}`;
+  });
+  return [...stages, `  Fin: ${END_REASONS[run.endReason]}; capital realizado $${run.finalCapital.toFixed(2)}.`].join('\n');
+}
+
+const section = (title: string, body: string): string => `\n== ${title} ==\n${body}`;
+const range = (p: { from: number; to: number }): string => `${day(p.from)} a ${day(p.to - 1)}`;
+
+/** Tablas del estudio para la consola: qué mide, optimización, validación, señales y escalera. */
+export function renderStudy(study: StudyResult): string {
+  const { chosen } = study.optimization;
+  const signals = (['dca', 'grid'] as const).flatMap((s) => {
+    const pair = study.validation[s];
+    return pair === undefined ? [] : [signalsLines(s, pair.base)];
+  });
+  const first = study.validation.dca ?? study.validation.grid;
+  return [
+    section('Qué mide y qué no', WHAT_IT_MEASURES),
+    section(
+      `Optimización (${range(study.split.optimization)}, $${study.ladder.fixedCapital} fijos)`,
+      [
+        optimizationTable('DCA: take profit', study.optimization.dca, chosen.dca, chosen.lowSample.dca, pct),
+        optimizationTable('Grid: rango en velas de 4h', study.optimization.grid, chosen.grid, chosen.lowSample.grid, String),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    ),
+    section(`Validación (${range(study.split.validation)}, una sola vez con los valores elegidos)`, validationTable(study)),
+    first === undefined ? '' : section('Caída de la etapa (corrida fija)', pauseLine(first.base)),
+    section(`Señales con $${study.ladder.fixedCapital} (validación)`, signals.join('\n')),
+    section(`Escalera (${range(study.ladder.period)}, informativa)`, ladderLines(study.ladder)),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Tablas de una corrida suelta para la consola. */
+export function renderSingle(run: RunSummary): string {
+  const label = run.params.strategies.join('+');
+  return [
+    section('Qué mide y qué no', WHAT_IT_MEASURES),
+    section(
+      `Corrida (${range(run.period)}, ${run.capitalMode === 'ladder' ? 'escalera' : `$${run.fixedCapital} fijos`})`,
+      table(['Estrategia', ...METRIC_HEADERS, 'Nota'], [[label, ...metricsCells(run.metrics.all), insignificant(run.metrics.all)]]),
+    ),
+    section('Señales', signalsLines(label, run)),
+    section(run.capitalMode === 'ladder' ? 'Escalera' : 'Caída de la etapa', run.capitalMode === 'ladder' ? ladderLines(run) : pauseLine(run)),
+  ].join('\n');
+}

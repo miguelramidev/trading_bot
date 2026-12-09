@@ -1,4 +1,5 @@
-// Caché local de velas cerradas en SQLite (archivo `data/candles/candles.db`) para el backtest: abrir y crear el esquema,
+// Caché local de velas cerradas en SQLite (archivo `data/candles/candles.db`) para el backtest: abrir y crear el esquema
+// (velas, huecos, y las tablas de funding y filtros de par que usa `funding-cache.ts`),
 // guardar por lotes, calcular qué rangos faltan, registrar huecos reales de Binance y leer velas con `loadCandles`.
 // No usa red. Los tiempos son ms UTC; un rango de `open_time` es siempre inclusivo y alineado a la grilla de la temporalidad.
 import { mkdirSync } from 'node:fs';
@@ -72,6 +73,28 @@ CREATE TABLE IF NOT EXISTS gaps (
   to_open_time INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('gap', 'listing')),
   PRIMARY KEY (symbol, interval, from_open_time)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS funding_rates (
+  symbol TEXT NOT NULL,
+  funding_time INTEGER NOT NULL,
+  funding_rate REAL NOT NULL,
+  mark_price REAL,
+  PRIMARY KEY (symbol, funding_time)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS funding_coverage (
+  symbol TEXT PRIMARY KEY,
+  from_time INTEGER NOT NULL,
+  to_time INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS symbol_filters (
+  symbol TEXT PRIMARY KEY,
+  tick_size REAL NOT NULL,
+  tick_decimals INTEGER NOT NULL,
+  step_size REAL NOT NULL,
+  step_decimals INTEGER NOT NULL,
+  min_qty REAL NOT NULL,
+  min_notional REAL NOT NULL,
+  fetched_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 `;
 

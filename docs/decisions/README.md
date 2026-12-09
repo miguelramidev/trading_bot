@@ -2,6 +2,7 @@
 
 Una línea por nota, la más nueva arriba. La oficina lee este índice al empezar y abre solo las notas que vienen al caso.
 
+- 2026-12-09 · TB-16 · [Backtest TB-16: sin ventaja robusta con $20; la validación ya se usó](2026-12-09-tb-16-backtest-tb-16-sin-ventaja-robusta-con-20-la-valid.md)
 - 2026-12-09 · TB-12 · [Reglas de rechazo: sin R:R en bots, tope 5%, funding probable y pausa manual](2026-12-09-tb-12-reglas-de-rechazo-sin-r-r-en-bots-tope-5-funding-p.md)
 - 2026-12-09 · TB-7 · [DCA: órdenes dinámicas y plan modelado como lo arma Binance](2026-12-09-tb-7-dca-ordenes-dinamicas-y-plan-modelado-como-lo-arma.md)
 - 2026-12-09 · TB-8 · [Grid: inversión calculada para que Binance nunca arme más que el plan](2026-12-09-tb-8-grid-inversion-calculada-para-que-binance-nunca-ar.md)

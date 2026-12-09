@@ -16,6 +16,9 @@ export class CandlesSyncArgsError extends Error {
 export const CANDLES_SYNC_USAGE =
   'Uso: pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]... [--interval <15m|1h|4h>]...';
 
+/** Texto de ayuda de `pnpm funding:sync` (no acepta `--interval`). */
+export const FUNDING_SYNC_USAGE = 'Uso: pnpm funding:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]...';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Valores por defecto de los argumentos opcionales. */
@@ -54,9 +57,17 @@ function parseSymbol(text: string): string {
 /**
  * Convierte los argumentos de la línea de comandos en un pedido de sync. `--to` es el día inclusivo (hasta 23:59:59.999 UTC)
  * y nunca pasa de `nowMs`; sin `--to`, el final es `nowMs`.
+ * Con `allowInterval: false` (`funding:sync`) `--interval` es una opción desconocida y el uso que se muestra es el de funding.
  * @throws CandlesSyncArgsError si falta `--from`, hay un valor inválido, una opción desconocida o `from` no es anterior a `to`.
  */
-export function parseCandlesSyncArgs(argv: readonly string[], defaults: CandlesSyncDefaults, nowMs: number): SyncRequest {
+export function parseCandlesSyncArgs(
+  argv: readonly string[],
+  defaults: CandlesSyncDefaults,
+  nowMs: number,
+  options: { allowInterval?: boolean } = {},
+): SyncRequest {
+  const allowInterval = options.allowInterval ?? true;
+  const usage = allowInterval ? CANDLES_SYNC_USAGE : FUNDING_SYNC_USAGE;
   let values;
   try {
     ({ values } = parseArgs({
@@ -71,10 +82,13 @@ export function parseCandlesSyncArgs(argv: readonly string[], defaults: CandlesS
       },
     }));
   } catch (error) {
-    throw new CandlesSyncArgsError(`${error instanceof Error ? error.message : String(error)}\n${CANDLES_SYNC_USAGE}`);
+    throw new CandlesSyncArgsError(`${error instanceof Error ? error.message : String(error)}\n${usage}`);
+  }
+  if (!allowInterval && values.interval !== undefined) {
+    throw new CandlesSyncArgsError(`Opción desconocida: --interval.\n${usage}`);
   }
   if (values.from === undefined) {
-    throw new CandlesSyncArgsError(`Falta --from.\n${CANDLES_SYNC_USAGE}`);
+    throw new CandlesSyncArgsError(`Falta --from.\n${usage}`);
   }
   const from = dayStart('--from', values.from);
   if (defaults.earliestFrom !== undefined && from < dayStart('earliestFrom', defaults.earliestFrom)) {
