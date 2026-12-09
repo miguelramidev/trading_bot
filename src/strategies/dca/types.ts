@@ -25,7 +25,7 @@ export interface DcaOrder {
   kind: 'base' | 'dca';
   /** 0 para la base; k (1 a n) para la orden DCA k. */
   index: number;
-  /** Precio estimado (la base se llena a mercado cerca de la entrada), redondeado al `tickSize`. */
+  /** Precio estimado, redondeado al `tickSize`; la base se llena a mercado: entrada con el deslizamiento en contra. */
   price: number;
   /** Cantidad que arma Binance: margen × apalancamiento / precio, truncada al `stepSize`. */
   quantity: number;
@@ -104,7 +104,7 @@ export interface DcaPlan {
   takeProfitPriceFromEntry: number;
   /** Precio del take profit con todas las órdenes llenas. */
   takeProfitPriceWorstCase: number;
-  /** Pérdida máxima en USDT: todo lleno y toca el stop, con comisiones. Usa las cantidades sin truncar al step (conservador). */
+  /** Pérdida máxima en USDT: todo lleno y toca el stop, con comisiones y el deslizamiento en contra en la base (a mercado) y en el stop. Usa las cantidades sin truncar al step (conservador). */
   maxLossUsdt: number;
   /** Precio estimado de liquidación con todo lleno (margen aislado). */
   liquidationPrice: number;

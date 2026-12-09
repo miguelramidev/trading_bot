@@ -1,7 +1,8 @@
-// Parámetros de riesgo del tamaño de posición y el apalancamiento (docs/risk-and-goals.md, TB-11), validados con Zod.
+// Parámetros de riesgo: tamaño de posición y apalancamiento (TB-11), reglas de rechazo y límites diarios (TB-12),
+// ver docs/risk-and-goals.md. Validados con Zod.
 import { z } from 'zod';
 
-/** Parámetros de tamaño y apalancamiento. Todos los valores son iniciales y se ajustan con el backtest. */
+/** Parámetros de riesgo. Todos los valores son iniciales y se ajustan con el backtest. */
 export const riskConfigSchema = z.strictObject({
   /**
    * Fracción del capital que se arriesga por operación si toca el stop, comisiones incluidas (0.02 = 2%).
@@ -26,6 +27,45 @@ export const riskConfigSchema = z.strictObject({
    * Tope duro: no puede bajar de 2.
    */
   minLiqToStopRatio: z.number().min(2).default(2),
+  /**
+   * Deslizamiento (slippage) por operación a mercado (0.0005 = 0,05%), siempre en contra: en la entrada a
+   * mercado (la base del DCA) y en el stop. En el peor caso del Grid y del DCA se suma a la pérdida.
+   */
+  slippageRate: z.number().nonnegative().max(0.01).default(0.0005),
+  /**
+   * Relación mínima ganancia/riesgo (take profit ÷ stop) de una señal con un solo take profit y stop.
+   * No se aplica al Grid ni al DCA: ganan por % de aciertos y su conveniencia la decide la expectativa (TB-16).
+   * Tope duro: no puede bajar de 1.
+   */
+  minRewardRisk: z.number().min(1).default(2),
+  /**
+   * Pérdida máxima del peor caso como fracción del capital (0.05 = 5%). Red de seguridad: el Grid y el DCA
+   * ya achican su plan a ese tope. Tope duro: 0.05.
+   */
+  maxWorstCaseLossPct: z.number().positive().max(0.05).default(0.05),
+  /** Bots abiertos permitidos a la vez mientras el capital sea menor que `openBotsCapitalThreshold`. */
+  maxOpenBotsBelowThreshold: z.number().int().min(1).default(1),
+  /** Bots abiertos permitidos a la vez cuando el capital llega a `openBotsCapitalThreshold` o lo supera. */
+  maxOpenBotsAboveThreshold: z.number().int().min(1).default(2),
+  /** Capital (USDT) desde el que se permiten `maxOpenBotsAboveThreshold` bots. */
+  openBotsCapitalThreshold: z.number().positive().default(50),
+  /** Pérdidas seguidas en el día UTC a partir de las cuales no salen más señales hasta el día UTC siguiente. */
+  maxConsecutiveLossesPerDay: z.number().int().min(1).default(2),
+  /**
+   * Caída del capital respecto del inicio de la etapa (0.3 = 30%) que pausa todo. La pausa no se levanta sola:
+   * al dispararse, `evaluateSignal` devuelve `pause: true` y quien la llama (tracking/) persiste `paused = true`;
+   * solo el CEO lo vuelve a `false`. Tope duro: 0.3 (se puede bajar, no subir).
+   */
+  stageDrawdownPause: z.number().positive().max(0.3).default(0.3),
+  /** Se rechaza si comisiones + funding superan esta fracción de la ganancia esperada (0.2 = 20%). */
+  maxCostToProfitRatio: z.number().positive().max(1).default(0.2),
+  /**
+   * Fracción de las órdenes de un lado del Grid que se supone llena para estimar el funding (0.5 = la mitad,
+   * redondeada hacia arriba): exposición probable, no el peor caso.
+   */
+  gridFundingSideFraction: z.number().positive().max(1).default(0.5),
+  /** Cobros de funding que se estiman mientras dura el bot (Binance cobra cada 8 h: 3 son un día). */
+  fundingPeriodsEstimate: z.number().int().positive().default(3),
 });
 
 /** Configuración de riesgo ya validada. */

@@ -36,6 +36,8 @@ interface AttemptContext {
   stopPct: number;
   /** Stop con `stopPrice` = el que arma Binance: entrada × (1 ∓ stopPct), redondeado al tick en contra (más lejos). */
   stop: StopLevels;
+  /** Precio al que se cierra en el peor caso: el stop a mercado con `slippageRate` en contra (long más abajo, short más arriba). */
+  stopFill: number;
 }
 
 function isPositiveFinite(value: number): boolean {
@@ -45,12 +47,13 @@ function isPositiveFinite(value: number): boolean {
 /**
  * Precios de la base y las n órdenes DCA: la orden k a k desviaciones de la entrada (multiplicador de desviación 1),
  * redondeados al tick en contra (long hacia arriba, short hacia abajo: más pérdida si toca el stop).
+ * La base se llena a mercado: su precio es la entrada con `slippageRate` en contra (long más caro, short más barato).
  */
 function orderPrices(ctx: AttemptContext, n: number): number[] {
   const sign = ctx.side === 'long' ? -1 : 1;
   const { tickSize, tickDecimals } = ctx.filters;
   return Array.from({ length: n + 1 }, (_, k) =>
-    k === 0 ? ctx.entry : snap(ctx.entry * (1 + sign * k * ctx.deviation), tickSize, tickDecimals, ctx.side === 'long' ? 'up' : 'down'),
+    snap(ctx.entry * (1 + (k === 0 ? -sign * ctx.risk.slippageRate : sign * k * ctx.deviation)), tickSize, tickDecimals, ctx.side === 'long' ? 'up' : 'down'),
   );
 }
 
@@ -147,7 +150,7 @@ function chooseLayout(ctx: AttemptContext, n: number, prices: readonly number[],
 
 /** Intenta armar el plan con exactamente `n` órdenes DCA, tal como las arma Binance con los campos del bloque. */
 function attempt(ctx: AttemptContext, n: number): PlanBody | Rejection {
-  const { side, entry, atr, stop, filters, config, risk } = ctx;
+  const { side, entry, atr, stop, stopFill, filters, config, risk } = ctx;
   const stopDistance = Math.abs(entry - stop.stopPrice);
   if (stopDistance < (n + config.minStopBeyondLastDcaAtr) * atr) {
     return {
@@ -162,7 +165,7 @@ function attempt(ctx: AttemptContext, n: number): PlanBody | Rejection {
   // Con pesos en margen, la cantidad de la orden k es proporcional a w_k / p_k: el promedio es armónico.
   const average = weightSum / weights.reduce((sum, w, k) => sum + w / at(prices, k), 0);
 
-  const sizing = calculatePositionSize({ capital: ctx.capital, entry: average, stop: stop.stopPrice, side, filters, config: risk });
+  const sizing = calculatePositionSize({ capital: ctx.capital, entry: average, stop: stopFill, side, filters, config: risk });
   if (!sizing.ok) return { code: sizing.code, reason: `Con ${n} órdenes DCA: ${sizing.reason}` };
 
   const { leverage } = sizing;
@@ -173,7 +176,7 @@ function attempt(ctx: AttemptContext, n: number): PlanBody | Rejection {
 
   // Pérdida con las cantidades sin truncar al step (conservador para el riesgo).
   const maxLossUsdt = clean(
-    margins.reduce((sum, m, k) => sum + lossIfStopped((m * leverage) / at(prices, k), at(prices, k), stop.stopPrice, risk.takerFeeRate), 0),
+    margins.reduce((sum, m, k) => sum + lossIfStopped((m * leverage) / at(prices, k), at(prices, k), stopFill, risk.takerFeeRate), 0),
   );
   const totalMargin = clean(margins.reduce((sum, m) => sum + m, 0));
   if (maxLossUsdt > ctx.capital * config.worstCaseRiskPct + 1e-9 || totalMargin > ctx.capital) {
@@ -188,7 +191,7 @@ function attempt(ctx: AttemptContext, n: number): PlanBody | Rejection {
   const worstCaseAveragePrice = snap(totalNotional / totalQuantity, filters.tickSize, filters.tickDecimals, 'nearest');
 
   // Se vuelve a pasar por TB-11 con el promedio final: apalancamiento y liquidación del resultado, no de la estimación.
-  const finalCheck = calculatePositionSize({ capital: ctx.capital, entry: worstCaseAveragePrice, stop: stop.stopPrice, side, filters, config: risk });
+  const finalCheck = calculatePositionSize({ capital: ctx.capital, entry: worstCaseAveragePrice, stop: stopFill, side, filters, config: risk });
   if (!finalCheck.ok) return { code: finalCheck.code, reason: `Con ${n} órdenes DCA: ${finalCheck.reason}` };
 
   const tp = config.takeProfitPct * (side === 'long' ? 1 : -1);
@@ -341,6 +344,7 @@ export function buildDcaPlan(
     deviation: snap(found.atr / entry, fieldStep, config.fieldPctDecimals, 'nearest'),
     stopPct,
     stop: { ...stop, stopPrice: fieldStopPrice },
+    stopFill: fieldStopPrice * (1 + (side === 'long' ? -risk.slippageRate : risk.slippageRate)),
   };
   const chosen = chooseOrderCount(ctx);
   if (isRejection(chosen)) return reject(chosen.code, chosen.reason);

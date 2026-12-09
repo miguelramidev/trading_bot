@@ -59,10 +59,12 @@ function isMultipleOf(value: number, step: number): boolean {
  * Pérdida si todo se llena y toca el stop, calculada acá con la fórmula del ticket: q·(|p − s| + fee·(p + s)),
  * con la cantidad sin truncar al step: margen × apalancamiento / precio (conservador, como la informa el plan).
  */
-function lossAtStop(plan: DcaPlan, fee: number): number {
+function lossAtStop(plan: DcaPlan, fee: number, slippage = defaultRiskConfig.slippageRate): number {
+  // El stop se cierra a mercado con deslizamiento en contra; el precio de la base ya trae el suyo (`o.price`).
+  const stopFill = plan.stopPrice * (1 + (plan.side === 'long' ? -slippage : slippage));
   return plan.orders.reduce((sum, o) => {
     const quantity = (o.margin * plan.leverage) / o.price;
-    return sum + quantity * (Math.abs(o.price - plan.stopPrice) + fee * (o.price + plan.stopPrice));
+    return sum + quantity * (Math.abs(o.price - stopFill) + fee * (o.price + stopFill));
   }, 0);
 }
 
@@ -370,7 +372,11 @@ describe('buildDcaPlan: invariantes (long y short, varios capitales y pares)', (
           expect(plan.totalMargin, label).toBeLessThanOrEqual(capital + 1e-6);
           const base = plan.orders[0]!;
           expect(base.kind).toBe('base');
-          expect(base.price).toBe(plan.entryPrice);
+          // La base se llena a mercado con deslizamiento en contra: long más cara (tick arriba), short más barata (tick abajo).
+          const slipped = plan.entryPrice * (1 + (plan.side === 'long' ? 1 : -1) * defaultRiskConfig.slippageRate);
+          const tickUnits = slipped / filters.tickSize;
+          const expectedBase = (plan.side === 'long' ? Math.ceil(tickUnits - 1e-9) : Math.floor(tickUnits + 1e-9)) * filters.tickSize;
+          expect(base.price).toBeCloseTo(expectedBase, 8);
           plan.orders.forEach((order, k) => {
             expect(order.index, label).toBe(k);
             expect(isMultipleOf(order.quantity, filters.stepSize), `${label} qty ${order.quantity}`).toBe(true);
@@ -713,6 +719,7 @@ describe('buildDcaPlan: velas inválidas (invalid_input)', () => {
 
 describe('buildDcaPlan: modelo de márgenes de Binance (B1)', () => {
   const fee = defaultRiskConfig.takerFeeRate;
+  const slippage = defaultRiskConfig.slippageRate;
   const floorStep = (value: number, step: number) => Math.floor(value / step + 1e-9) * step;
   const ceilTick = (value: number, tick: number) => Math.ceil(value / tick - 1e-9) * tick;
   const floorTick = (value: number, tick: number) => Math.floor(value / tick + 1e-9) * tick;
@@ -730,9 +737,10 @@ describe('buildDcaPlan: modelo de márgenes de Binance (B1)', () => {
     const sign = plan.side === 'long' ? -1 : 1;
     return Array.from({ length: maxDcaOrders + 1 }, (_, k) => {
       const margin = k === 0 ? baseOrderMargin : dcaOrderMargin * dcaOrderAmountMultiplier ** (k - 1);
-      const exact = plan.entryPrice * (1 + sign * k * priceDeviation);
+      // La base (k = 0) va a mercado con el deslizamiento en contra; las DCA, a k desviaciones.
+      const exact = plan.entryPrice * (1 + (k === 0 ? -sign * slippage : sign * k * priceDeviation));
       // Tick en contra: el long redondea hacia arriba (más cerca de la entrada), el short hacia abajo.
-      const price = k === 0 ? plan.entryPrice : plan.side === 'long' ? ceilTick(exact, filters.tickSize) : floorTick(exact, filters.tickSize);
+      const price = plan.side === 'long' ? ceilTick(exact, filters.tickSize) : floorTick(exact, filters.tickSize);
       const quantity = floorStep((margin * leverage) / price, filters.stepSize);
       return { margin, price, quantity };
     });
@@ -754,9 +762,10 @@ describe('buildDcaPlan: modelo de márgenes de Binance (B1)', () => {
         const budget = capital * 0.05;
 
         // Pérdida recalculada por fuera: margen × apalancamiento / precio, con comisión de entrada y de salida.
+        const stopFill = plan.stopPrice * (1 + (plan.side === 'long' ? -slippage : slippage));
         const recomputed = plan.orders.reduce((sum, o) => {
           const quantity = (o.margin * plan.leverage) / o.price;
-          return sum + quantity * (Math.abs(o.price - plan.stopPrice) + fee * (o.price + plan.stopPrice));
+          return sum + quantity * (Math.abs(o.price - stopFill) + fee * (o.price + stopFill));
         }, 0);
         expect(plan.maxLossUsdt, label).toBeCloseTo(recomputed, 6);
         expect(plan.maxLossUsdt, label).toBeLessThanOrEqual(budget + 1e-9);
@@ -938,9 +947,11 @@ describe('buildDcaPlan: campos de porcentaje y presupuesto de riesgo', () => {
   });
 
   it('rechaza con risk_budget si subir los márgenes al mínimo del par rompe el presupuesto del peor caso', () => {
-    // Capital 5,76 con minNotional 5: la base y la DCA 1 hay que subirlas al techo para llegar al mínimo y el peor caso pasa del 5%.
+    // Capital 6,05 con minNotional 5 (con el deslizamiento de TB-12 el 5,76 de antes ya cae en min_notional; 6,05 es el único
+    // capital de 0,01 en 0,01 entre 5 y 80 que da risk_budget con estas velas): la base y la DCA 1 hay que subirlas al techo
+    // para llegar al mínimo y el peor caso pasa del 5%.
     const filters: SymbolFilters = { ...solFilters, stepSize: 0.001, stepDecimals: 3, minQty: 0.001 };
-    const result = buildDcaPlan(longInput({ capital: 5.76, filters, candles4h: flatFourHourSeries(153.45) }));
+    const result = buildDcaPlan(longInput({ capital: 6.05, filters, candles4h: flatFourHourSeries(153.45) }));
     expect(result).toMatchObject({ status: 'rejected', code: 'risk_budget' });
     if (result.status === 'rejected') expect(result.reason).toContain('Con 2 órdenes');
   });

@@ -23,7 +23,7 @@ export interface GridPlanInput {
   funding: Pick<Funding, 'lastFundingRate'>;
   filters: SymbolFilters;
   config?: GridConfig;
-  /** Se usan `maxLeverage`, `takerFeeRate`, `maintenanceMarginRate` y `minLiqToStopRatio`; `riskPerTrade` lo reemplaza `worstCaseLossBudget`. */
+  /** Se usan `maxLeverage`, `takerFeeRate`, `slippageRate`, `maintenanceMarginRate` y `minLiqToStopRatio`; `riskPerTrade` lo reemplaza `worstCaseLossBudget`. */
   riskConfig?: RiskConfig;
 }
 
@@ -66,7 +66,7 @@ export interface GridPlan {
    * La app puede mostrar menos (coef 0,8 o N+1 niveles), nunca más. Es la que usa `maxLossUsdt`.
    */
   expectedQuantityPerOrder: number;
-  /** Pérdida máxima del peor caso (el precio cruza el rango hasta un stop con todas las órdenes de ese lado llenas), con comisiones taker. */
+  /** Pérdida máxima del peor caso (el precio cruza el rango hasta un stop con todas las órdenes de ese lado llenas), con comisiones taker y el deslizamiento (`slippageRate`) en contra en el stop. */
   maxLossUsdt: number;
   /** Ganancia por grilla neta de comisión contra el piso (el mejor caso); igual a `profitPerGridRateMax`, se mantiene por compatibilidad. */
   profitPerGridRate: number;
@@ -80,6 +80,10 @@ export interface GridPlan {
   gridStep: number;
   /** Cantidad por orden, en la moneda base, redondeada hacia abajo al `stepSize`. */
   quantityPerGrid: number;
+  /** Los N+1 niveles de la grilla (piso, ..., techo), cada uno redondeado al `tickSize` como hace Binance. */
+  levels: readonly number[];
+  /** Comisión maker (fracción) con la que se armó el plan (`GridConfig.makerFeeRate`): la que tienen que usar los costos de `risk/`. */
+  makerFeeRate: number;
   context: GridPlanContext;
 }
 
@@ -200,6 +204,10 @@ interface GridContext {
   upper: number;
   stopBottom: number;
   stopTop: number;
+  /** Precio al que se cierra el lado largo en el peor caso: el stop bottom con el deslizamiento en contra (más abajo). */
+  fillBottom: number;
+  /** Ídem del lado corto: el stop top con el deslizamiento en contra (más arriba). */
+  fillTop: number;
   atrValue: number;
 }
 
@@ -249,7 +257,7 @@ function sideLoss(levels: readonly number[], quantity: number, stop: number, tak
  * inversión; `maxLoss` es la pérdida del peor lado con esa cantidad, orden por orden.
  */
 function sizeOrders(ctx: GridContext, levels: readonly number[], sumLevels: number, target: number) {
-  const { input, risk, stopBottom, stopTop } = ctx;
+  const { input, risk, fillBottom, fillTop } = ctx;
   const { capital, filters } = input;
   const leverage = Math.max(1, Math.ceil((target * sumLevels) / capital - EPSILON));
   const investment = Math.min(snapToStep((target * sumLevels) / leverage, 0.01, 2, 'up'), capital);
@@ -258,15 +266,15 @@ function sizeOrders(ctx: GridContext, levels: readonly number[], sumLevels: numb
     snapToStep((investment * leverage) / sumLevels, filters.stepSize, filters.stepDecimals, 'down'),
   );
   const maxLoss = Math.max(
-    sideLoss(levels.slice(0, -1), quantity, stopBottom, risk.takerFeeRate),
-    sideLoss(levels.slice(1), quantity, stopTop, risk.takerFeeRate),
+    sideLoss(levels.slice(0, -1), quantity, fillBottom, risk.takerFeeRate),
+    sideLoss(levels.slice(1), quantity, fillTop, risk.takerFeeRate),
   );
   return { leverage, investment, quantity, maxLoss };
 }
 
 /** Prueba una cantidad de grillas: devuelve el plan o el rechazo de esa cantidad. */
 function evaluateGrids(ctx: GridContext, grids: number): GridPlanResult {
-  const { input, config, risk, lower, upper, stopBottom, stopTop } = ctx;
+  const { input, config, risk, lower, upper, stopBottom, stopTop, fillBottom, fillTop } = ctx;
   const { capital, filters } = input;
   const mid = (lower + upper) / 2;
   const step = (upper - lower) / grids;
@@ -282,9 +290,9 @@ function evaluateGrids(ctx: GridContext, grids: number): GridPlanResult {
 
   const longEntry = mid - step / 2;
   const shortEntry = mid + step / 2;
-  const long = evaluateSide('long', longEntry, stopBottom, input, risk);
+  const long = evaluateSide('long', longEntry, fillBottom, input, risk);
   if (!long.ok) return long;
-  const short = evaluateSide('short', shortEntry, stopTop, input, risk);
+  const short = evaluateSide('short', shortEntry, fillTop, input, risk);
   if (!short.ok) return short;
 
   // Binance deduce la cantidad de la inversión: cantidad = inversión · apalancamiento · coef / suma(niveles), con
@@ -317,10 +325,10 @@ function evaluateGrids(ctx: GridContext, grids: number): GridPlanResult {
     );
   }
 
-  if (liquidationTooClose('long', longEntry, stopBottom, leverage, risk)) {
+  if (liquidationTooClose('long', longEntry, fillBottom, leverage, risk)) {
     return reject('liquidation_too_close', 'Con este apalancamiento la liquidación del lado largo queda demasiado cerca del stop bottom.');
   }
-  if (liquidationTooClose('short', shortEntry, stopTop, leverage, risk)) {
+  if (liquidationTooClose('short', shortEntry, fillTop, leverage, risk)) {
     return reject('liquidation_too_close', 'Con este apalancamiento la liquidación del lado corto queda demasiado cerca del stop top.');
   }
 
@@ -345,6 +353,8 @@ function evaluateGrids(ctx: GridContext, grids: number): GridPlanResult {
     profitPerGridUsdt: roundTo(profitPerGridRateMax * quantity * lower, USDT_DECIMALS),
     gridStep: roundTo(step, USDT_DECIMALS),
     quantityPerGrid: quantity,
+    levels,
+    makerFeeRate: config.makerFeeRate,
     context: { adx: input.regime.values.adx, rangeWidth: (upper - lower) / mid, atr: ctx.atrValue },
   };
 }
@@ -357,6 +367,7 @@ function evaluateGrids(ctx: GridContext, grids: number): GridPlanResult {
  * - Grillas aritméticas, paso = (techo - piso) / N. N máximo con paso ÷ techo ≥ `minGridSpacing`.
  * - Stops: ATR(`atrPeriod`) por fuera de cada extremo, redondeados hacia afuera.
  * - Peor caso por lado: el precio cruza todo el rango hasta el stop con las N órdenes de ese lado llenas.
+ *   El stop se cierra a mercado, con `slippageRate` en contra (stop bottom más abajo, stop top más arriba).
  *   Largo: entrada promedio = punto medio - paso/2 (niveles piso..techo-paso). Corto: punto medio + paso/2.
  *   Se llama a `calculatePositionSize` con `riskPerTrade = worstCaseLossBudget` y se toma el lado con
  *   menos cantidad. La cantidad por grilla = ese total / N, hacia abajo al `stepSize`.
@@ -400,7 +411,10 @@ export function planGridNeutral(input: GridPlanInput): GridPlanResult {
     );
   }
 
-  const ctx: GridContext = { input, config, risk, lower, upper, stopBottom, stopTop, atrValue };
+  // Deslizamiento en contra solo en el stop: las órdenes de la grilla son límite y se llenan a su precio.
+  const fillBottom = stopBottom * (1 - risk.slippageRate);
+  const fillTop = stopTop * (1 + risk.slippageRate);
+  const ctx: GridContext = { input, config, risk, lower, upper, stopBottom, stopTop, fillBottom, fillTop, atrValue };
   let failure: GridRejection = reject('range_too_narrow', 'No se probó ninguna cantidad de grillas.');
   for (let grids = maxGrids; grids >= config.minGrids; grids--) {
     const result = evaluateGrids(ctx, grids);

@@ -18,17 +18,42 @@ El bot conoce la etapa actual (tabla `account_snapshots`) y calcula los tamaños
 
 ## Reglas de rechazo (TB-12)
 
-Una señal se rechaza, y se registra el motivo, si:
+Toda señal pasa por `evaluateSignal` (`src/risk/rules.ts`) antes de salir. Es una función pura: la señal (resumen), el estado de la cuenta y la hora (`now`, como dato) entran; sale `{ ok: true }` o `{ ok: false, code, reason }` con un código estable y el motivo en español. `risk/` no escribe en la base ni loguea: registrar el rechazo le toca a quien la llama (TB-14). Los parámetros viven en `src/config/risk.ts`. Se evalúa en este orden y gana el primer rechazo: primero `invalid_input` por un estado no válido (número no finito, lista de resultados que no es lista, fecha o resultado inválido), después `paused` y `stage_drawdown` (antes de mirar la señal, para que una señal inválida no tape la pausa), después `invalid_input` por una señal no válida (número no finito, `hasStop` que no es booleano, estrategia o régimen desconocidos), y por último `daily_losses`, `max_open_bots` y las reglas de la señal.
 
-- No tiene stop loss.
-- La pérdida máxima (peor caso, con todas las órdenes llenas) supera el 5% del capital.
+**Estado de la cuenta**
+
+| Código | Se rechaza si | Parámetro |
+| --- | --- | --- |
+| `paused` | El flag `paused` está activo. Solo el CEO lo vuelve a `false`; ninguna regla lo levanta. | |
+| `stage_drawdown` | El capital cayó 30% o más desde el inicio de la etapa: pausa total (revisión en la bitácora y vuelta a papel). La decisión trae `pause: true`: quien llama (TB-14, `tracking/`) tiene que guardar `paused = true`, porque la función es pura y no recuerda nada; si el capital se recupera, la pausa sigue hasta que el CEO pone el flag en `false`. | `stageDrawdownPause` 0,3 (tope duro: no sube) |
+| `daily_losses` | Hubo 2 pérdidas seguidas en el día UTC de `now` (los resultados posteriores a `now` se ignoran): no hay más señales hasta el día UTC siguiente. Una ganancia en el medio corta la racha. | `maxConsecutiveLossesPerDay` 2 |
+| `max_open_bots` | Ya hay el máximo de bots abiertos: 1 mientras el capital sea menor a $50, 2 desde $50. | `maxOpenBotsBelowThreshold` 1, `maxOpenBotsAboveThreshold` 2, `openBotsCapitalThreshold` 50 |
+
+**Señal**
+
+| Código | Se rechaza si | Parámetro |
+| --- | --- | --- |
+| `no_stop` | No tiene stop loss. | |
+| `regime_doubtful` | El régimen es "dudoso" (el Grid y el DCA ya lo filtran; la regla queda como red de seguridad). | |
+| `worst_case_loss` | La pérdida máxima del peor caso (con comisiones y deslizamiento) supera el 5% del menor entre el capital de la señal y el capital actual. No hay una regla de 3%. | `maxWorstCaseLossPct` 0,05 (tope duro) |
+| `reward_risk` | Solo para una señal con un solo take profit y stop: ganancia/riesgo menor que 2. | `minRewardRisk` 2 (no baja de 1) |
+| `cost_to_profit` | Comisiones + funding estimado superan el 20% de la ganancia esperada (o la ganancia no es positiva). | `maxCostToProfitRatio` 0,2 |
+| `invalid_input` | Un número del estado o de la señal no es finito, una fecha no es un `Date` válido o milisegundos finitos, un resultado no es `win` ni `loss`, o el régimen no existe. | |
+
+Las reglas de tamaño de TB-11 siguen en `calculatePositionSize`; los planes también se rechazan ahí si:
+
 - Alguna orden no llega al `minNotional` del par.
-- Comisiones + funding estimado superan el 20% de la ganancia esperada.
 - El apalancamiento necesario supera 5x.
 - El precio de liquidación queda a menos de 2 veces la distancia al stop.
-- Ya hay un bot abierto (mientras el capital sea menor a $50).
-- Hubo 2 pérdidas seguidas en el día: no hay más señales hasta el día siguiente (UTC).
-- El régimen es "dudoso".
+
+**Por qué el R:R no se aplica al Grid ni al DCA.** Ganan por % de aciertos y muchas operaciones chicas, no por una ganancia grande contra un stop lejano: su resumen no lleva R:R. Si conviene o no lo decide la expectativa medida en el backtest (TB-16).
+
+**Deslizamiento (`slippageRate`, 0,05%).** El peor caso del Grid y del DCA lo cuenta siempre en contra: en el stop (que se cierra a mercado) y, en el DCA, en la entrada a mercado de la orden base. En el Grid las órdenes que se llenan son límite, así que solo cuenta en el stop. El tope del 5% no cambia: el plan se achica o se rechaza. `maxLossUsdt` ya lo incluye.
+
+**Costos contra ganancia esperada.** El funding estimado es |tasa actual| × 3 cobros (`fundingPeriodsEstimate`, un día) × el notional de la **exposición probable**, no del peor caso. Cada estrategia arma su resumen con `summarizeGridPlan` y `summarizeDcaPlan`:
+
+- Grid: ganancia = cantidad × el intervalo más chico entre los niveles ya redondeados al tick (la grilla del techo, comprada en techo − intervalo y vendida en techo). Comisión = maker de ida y vuelta de esa grilla, con la comisión maker con la que se armó el plan (`plan.makerFeeRate`, la de `src/config/grid.ts`: una sola fuente). Funding sobre la mitad de las órdenes de un lado llenas (`gridFundingSideFraction` 0,5, hacia arriba: con 4 grillas, 2 órdenes), en el lado de mayor notional (el de arriba, tomando las más caras), con los niveles del plan. En la práctica exige ganancia bruta de al menos 5 veces la comisión, y más si el funding pesa.
+- DCA: se llena solo la orden base y toca el take profit. Ganancia = notional de la base × take profit (sobre el precio promedio). Comisión = taker en la entrada y taker en el take profit (atajo: se supone taker hasta confirmar en la app que el TP es una orden límite, ver "Pendiente" en `docs/strategy.md`). Funding sobre el notional de la base más la DCA 1.
 
 ## Tamaño y apalancamiento (TB-11)
 
@@ -43,7 +68,7 @@ Los parámetros viven en `src/config/risk.ts` y el cálculo en `src/risk/positio
 
 Ejemplo: capital $20, riesgo 2% ($0,40) y stop al 1% (entrada 100, stop 99, largo). La cantidad es 0,363 (unos $36,3 de posición) y el apalancamiento, 2x.
 
-`riskPerTrade` (hasta 5%), `maxLeverage` (hasta 5x) y `minLiqToStopRatio` (desde 2) son topes duros: la configuración no acepta valores que se salteen estas reglas.
+`riskPerTrade` (hasta 5%), `maxLeverage` (hasta 5x), `minLiqToStopRatio` (desde 2), `maxWorstCaseLossPct` (hasta 5%), `minRewardRisk` (desde 1) y `stageDrawdownPause` (hasta 30%) son topes duros: la configuración no acepta valores que se salteen estas reglas.
 
 ## Métricas (TB-15)
 
