@@ -24,20 +24,26 @@ Para no saltar de un régimen a otro con cada vela, un cambio se confirma recié
 
 ## 2. Futures Grid neutral (lateral, TB-8)
 
-**Cuándo:** régimen lateral confirmado, sin funding extremo (|funding| < 0,05% por período).
+**Cuándo:** régimen lateral confirmado y sin funding extremo (se rechaza si |funding| ≥ 0,05% por período). Código: `planGridNeutral` y `shouldCloseGrid` en `src/strategies/grid-neutral/`; parámetros en `src/config/grid.ts`.
 
 **Parámetros que sugiere:**
 
-- **Rango:** máximo y mínimo de las últimas 30 a 50 velas de 4h.
-- **Grillas:** de 3 a 5. Se elige la mayor cantidad que cumpla el `minNotional` del par con el capital disponible.
-- **Apalancamiento:** 2–3x.
-- **Stop:** 1 ATR(14) de 4h por fuera de cada extremo del rango.
-- **Filtro de rentabilidad:** la ganancia por grilla, ya descontada la comisión de ida y vuelta, tiene que ser mayor a 2 veces la comisión. Si no, se rechaza (las grillas quedan muy juntas).
+- **Rango:** máximo y mínimo de las últimas 40 velas de 4h cerradas (configurable de 30 a 50), redondeados hacia afuera al `tickSize`.
+- **Stop:** 1 ATR(14) de 4h por fuera de cada extremo del rango (stop bottom y stop top).
+- **Grillas:** son intervalos (N grillas = N+1 niveles), de 4 a 50. Se elige la mayor cantidad que respete una separación mínima de 0,40% medida contra el techo, **después de redondear los niveles al tick**. Si las grillas quedan muy juntas al redondear al tick, la orden más chica no llega al mínimo del par o la ganancia por grilla no alcanza, se prueba con una grilla menos, hasta el mínimo; los demás rechazos (apalancamiento, liquidación, datos inválidos) cortan la búsqueda y se devuelven con su motivo, igual que si ninguna cantidad sirve.
+- **Peor caso** (todas las órdenes de un lado llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula orden por orden con los niveles ya redondeados.
+- **Apalancamiento:** el mínimo que haga falta, hasta 5x (TB-11), con la liquidación al menos 2 veces más lejos que el stop.
+- **Inversión:** no es el capital. El plan da la inversión que hay que cargar en Binance, calculada para que la cantidad por orden que deduce Binance (con N o N+1 niveles, y coeficiente 0,8 o 1) nunca supere la del plan. `expectedQuantityPerOrder` es la cantidad máxima: la app puede mostrar menos.
+- **Ganancia por grilla:** se informa como rango, mínimo (contra el techo) y máximo (contra el piso), con comisión maker. La mínima tiene que superar 2 veces la comisión; si no, se rechaza con `low_profit` (las grillas quedan muy juntas).
 
-**Recomendar cerrar cuando:**
+**Ejemplo** (valores del test de `plan.test.ts`): capital $20 en SOL, rango 148–152 → 4 grillas, 2x, inversión $11,96, pérdida máxima ≈ $0,90 (el tope del 5% es $1).
 
-- ADX(14) > 25 (empezó una tendencia), o
-- una vela de 4h cierra fuera del rango.
+**Pendiente de confirmar en la app:** la fórmula exacta con la que Binance deduce la cantidad por orden.
+
+**Recomendar cerrar cuando** (se evalúa en cada vela de 4h cerrada):
+
+- la última vela cierra fuera del rango (`out_of_range`), o
+- ADX(14) > 25 (`adx_trend`: empezó una tendencia).
 
 ## 3. Futures DCA (tendencia, TB-7)
 
