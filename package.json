@@ -12,6 +12,7 @@
     "test": "vitest run --reporter=dot",
     "typecheck": "tsc --noEmit --incremental",
     "lint": "eslint .",
+    "candles:sync": "tsx src/commands/candles-sync.ts",
     "db:generate": "drizzle-kit generate",
     "dev:main": "tsx src/db/main-guard.ts && tsx --env-file=.env.main src/index.ts",
     "db:migrate": "node --env-file-if-exists=.env ./node_modules/drizzle-kit/bin.cjs migrate",
@@ -21,6 +22,7 @@
   },
   "dependencies": {
     "@binance/derivatives-trading-usds-futures": "^39.0.9",
+    "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "pino": "^10.4.0",
     "postgres": "^4.2.0",
@@ -30,6 +32,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.2",
     "@eslint/js": "^10.0.1",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.7",
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",

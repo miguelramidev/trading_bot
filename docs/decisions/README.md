@@ -2,6 +2,9 @@
 
 Una línea por nota, la más nueva arriba. La oficina lee este índice al empezar y abre solo las notas que vienen al caso.
 
+- 2026-12-09 · TB-6 · [Caché de velas en SQLite con better-sqlite3](2026-12-09-tb-6-cache-de-velas-en-sqlite-con-better-sqlite3.md)
+- 2026-12-09 · TB-5 · [Títulos de PR en español](2026-12-09-tb-5-titulos-de-pr-en-espanol.md)
+- 2026-12-09 · TB-5 · [Binance: bans, reloj y cortes cortos](2026-12-09-tb-5-binance-bans-reloj-y-cortes-cortos.md)
 - 2026-12-08 · TB-24 · [Retoques de diseños: quién los aplica](2026-12-08-tb-24-retoques-de-disenos-quien-los-aplica.md)
 - 2026-12-08 · TB-24 · [Base en Neon sin velas y costo cero](2026-12-08-tb-24-base-en-neon-sin-velas-y-costo-cero.md)
 - 2026-12-08 · TB-20 · [TypeScript 6 y pnpm 12 con esbuild bloqueado](2026-12-08-tb-20-typescript-6-y-pnpm-12-con-esbuild-bloqueado.md)

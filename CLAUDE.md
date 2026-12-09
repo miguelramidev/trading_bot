@@ -57,7 +57,7 @@ Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por se
 - Lint de archivos: `pnpm eslint <archivos>`; de todo: `pnpm lint`
 - Arrancar el bot: `pnpm dev` (lee `.env`; se conecta a Binance, carga las velas y loguea `market_ready` y `candle_closed`; Ctrl+C lo cierra; el modo papel llega más adelante)
 - Backtest: `pnpm backtest --strategy <grid|dca> --symbol <PAR> --from <AAAA-MM-DD> --to <AAAA-MM-DD>` (se crea en TB-16)
-- Descargar histórico: `pnpm candles:sync --symbol <PAR> --interval <15m|1h|4h> --from <AAAA-MM-DD>` (se crea en TB-6; escribe en la caché local `data/candles/`, ignorada por git, no en la base)
+- Descargar histórico: `pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>] [--interval <15m|1h|4h>]` (escribe en la caché SQLite local `data/candles/candles.db`, ignorada por git, no en la base; guía en `docs/candles.md`)
 
 Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan PGlite (`tests/helpers/db.ts`). PGlite trae Postgres 19 y Neon usa 16: toda migración se prueba en la rama `dev` de Neon antes de `main`.
 
@@ -65,7 +65,8 @@ La base guarda solo señales con su contexto de mercado, operaciones y bots abie
 
 ## Convenciones
 
-- Código, nombres y commits en inglés; commits con Conventional Commits (`feat(strategies): add grid range calculator`).
+- Código, nombres y commits de las ramas de trabajo en inglés, con Conventional Commits (`feat(strategies): add grid range calculator`).
+- Títulos de PR en español: tipo y área en inglés, descripción en español y la clave al final (`feat(exchange): conexión de solo lectura a Binance (TB-5)`). Los PR se mergean con squash, así que ese título queda como commit en `main`.
 - Documentación, mensajes de Telegram y textos para el usuario en español.
 - Fechas y horas en UTC en el código y la base; en los mensajes de Telegram, `America/Asuncion`.
 - Montos en USDT. Los porcentajes se guardan como fracción (`0.015` = 1,5%) y se muestran como porcentaje.
