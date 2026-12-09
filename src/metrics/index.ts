@@ -2,6 +2,8 @@
 export { computeMetrics, groupMetrics, longestLosingStreak, maxDrawdown, selectTrades } from './metrics.js';
 export type { GroupBy, MetricsOptions, TradeSelection } from './metrics.js';
 export { countSignals } from './signals.js';
+export { assessSignificance, resultsInR } from './significance.js';
+export type { Significance, SignificanceOptions } from './significance.js';
 export type {
   ClosedTrade,
   EquityPoint,

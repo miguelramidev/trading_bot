@@ -3,7 +3,7 @@
 Guía para simular de 1 a 2 años el Grid neutral y el DCA con las mismas funciones que usa el bot (`strategies/`, `risk/`), con comisiones, funding histórico real y deslizamiento, y decidir con números si cada estrategia se aprueba (criterios en `docs/strategy.md`, sección 6). El diseño y sus razones están en `docs/design/TB-16-backtest.md`.
 
 - **Qué necesita:** nada de key ni archivo de entorno, ni red, ni la base de Neon. Lee solo la caché local (`data/candles/candles.db`, ver `docs/candles.md`).
-- **Qué produce:** tablas en la consola y un JSON en `data/backtest/` (ignorado por git).
+- **Qué produce:** tablas en la consola, un JSON en `data/backtest/` y el registro de variantes `data/backtest/variants.jsonl` (ignorados por git).
 
 ## Qué mide y qué no
 
@@ -146,4 +146,24 @@ Huecos: `candleGaps` y `fundingGaps` dicen dónde faltan datos. En un hueco de f
 - **Tasa de funding de decisión:** la última liquidada, no la estimada del próximo cobro que usa el bot en vivo (`premiumIndex`). Puede cambiar algún rechazo `funding_extreme` o `cost_to_profit` en el borde.
 - **Entrada en la apertura siguiente:** el CEO tarda minutos en cargar el bot; el deslizamiento ya lo cubre en parte.
 - **Orden de los pares:** si dos pares dan señal en la misma vela, toma el único bot el primero de `src/config/market.ts`.
-- **Sobreajuste:** hay solo siete variantes, meseta, `lowSample` y costos ×2, pero la validación se mira una sola vez; no la repitas ajustando parámetros.
+- **Sobreajuste:** hay solo siete variantes, meseta, `lowSample` y costos ×2, pero la validación se mira una sola vez; no la repitas ajustando parámetros. Toda prueba nueva sobre un tramo ya mirado sigue el protocolo de la sección 7.
+
+## 7. Protocolo de validación (TB-29)
+
+Para no sobreajustar sobre el mismo tramo (investigación en `docs/research/TB-26-estrategias-capital-chico.md`, sección 4), toda prueba cuyo resultado se use para decidir (una estrategia o un ajuste) sigue estas reglas:
+
+1. **La hipótesis se escribe antes de mirar resultados.** Se copia `docs/validation/hypothesis-template.md` a `docs/validation/hypotheses/TB-<n>-<resumen>.md` (qué se cambia, qué se espera, período, pares, criterio de aprobación y variantes previstas) y se **commitea antes de correr**: git prueba el orden. Si hay que cambiarla después, es otra hipótesis.
+2. **Cada variante probada queda contada.** Cada `pnpm backtest` que termina bien agrega una línea a `data/backtest/variants.jsonl` (ignorada por git, como todo `data/`) con la fecha, las estrategias, el modo, los pares, el período, los parámetros y cuántas variantes probó (`tried`): el estudio cuenta todos los candidatos de `dcaTakeProfitCandidates` y `gridRangeCandidates` (`src/config/backtest.ts`) y la corrida suelta, uno. El conteo es **por estrategia y por períodos que se superponen** (compartir un solo día ya cuenta), incluida la corrida actual, y sale en la consola y en el JSON (`variants`). Una corrida que falla no se cuenta.
+3. **Ventaja real solo con t mayor al umbral** (`minTStatistic` en `src/config/validation.ts`, hoy 3; Harvey, Liu y Zhu, RFS 2016). El informe calcula `t = media / (desvío / √n)` sobre el resultado por operación **en R** (neto / riesgo del plan, igual que `Exp. R`; desvío muestral) para cada validación y para la corrida suelta. Es **concluyente** solo si se cumplen las tres: t mayor que `minTStatistic`, `n` de al menos `minTradesForSignificance` (`src/config/backtest.ts`, 30) y `n` de al menos las operaciones necesarias. Si no, dice **no concluyente**. Las operaciones necesarias son `n ≈ (minTStatistic + powerZ)² · (σ/μ)²`, con potencia 80% (`powerZ` 0,84), o sea `(3 + 0,84)² ≈ 14,75 · (σ/μ)²` con los valores de hoy. Sin t ni operaciones necesarias (`-`) cuando hay menos de 2 operaciones, valores no finitos, o un desvío 0 o despreciable frente a la media (`negligibleSpreadFactor`); con media menor o igual que cero solo se muestra el t (no hay ventaja que confirmar).
+4. **El papel prueba la ejecución, no la ventaja.** Con pocas operaciones por mes, el papel (TB-17) sirve para verificar redondeos, mínimos y tiempos del CEO, no para validar la expectativa.
+
+El t supone operaciones independientes; con pares correlacionados la muestra efectiva es menor, así que un t justo por encima del umbral es optimista.
+
+En la consola, la sección "Significancia" muestra las variantes, la regla y una fila por estrategia (`n`, `Media R`, `t`, `Conclusión`, `Operaciones necesarias`). En el JSON: `variants` (conteo y parámetros del protocolo) y `significance` (en modo estudio por `dca`, `grid` y `combined`, sobre la validación; en modo suelto, sobre la corrida).
+
+### Límites del registro de variantes
+
+- **Es local:** vive en `data/backtest/variants.jsonl` de esta máquina. Borrar el archivo pierde el conteo.
+- **Una línea inválida frena todos los backtests** (a propósito: un conteo roto no se oculta). El error dice la ruta y la línea: corregí o quitá esa línea; no borres el archivo. Un BOM al inicio se acepta.
+- **Períodos contiguos no se cuentan entre sí** si no comparten ningún día, aunque el calentamiento (unos 170 días de velas anteriores a `--from`) ya haya mirado esos datos. Al escribir la hipótesis, contá esas pruebas a mano.
+- **Corridas a la vez:** si dos `pnpm backtest` corren en paralelo, cada una cuenta sin ver a la otra y el número en pantalla puede quedar corto en uno. La línea queda guardada y el próximo conteo es correcto.
