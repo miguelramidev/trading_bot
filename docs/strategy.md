@@ -47,25 +47,33 @@ Para no saltar de un régimen a otro con cada vela, un cambio se confirma recié
 
 ## 3. Futures DCA (tendencia, TB-7)
 
-**Cuándo:** tendencia confirmada, y solo **a favor**: long en alcista, short en bajista.
+**Cuándo:** régimen de tendencia confirmado, y solo **a favor**: long en alcista, short en bajista. Con lateral o dudoso no hay plan.
 
-**Entrada:** se arranca en un retroceso, nunca en cualquier momento. En velas de **1h**:
+**Entrada:** se arranca en un retroceso, nunca en cualquier momento. En velas de **1h** cerradas (parámetros en `src/config/dca.ts`):
 
-- Long: el precio toca la zona entre la EMA20 y la EMA50, con RSI(14) entre 40 y 50, y la vela de confirmación cierra al alza.
-- Short: lo mismo al revés, con RSI(14) entre 50 y 60.
+- Alguna de las últimas 3 velas (la de confirmación incluida) toca la zona entre la EMA20 y la EMA50.
+- La última vela cierra al alza (long) o a la baja (short).
+- RSI(14) de la última vela, inclusive: long entre 40 y 50, short entre 50 y 60.
 
-**Parámetros que sugiere (protección obligatoria):**
+**Parámetros que arma (protección obligatoria):**
 
-- Orden base + **máximo 2 órdenes de seguridad**.
-- Separación entre órdenes: 1 ATR y 2 ATR de 1h desde la entrada (no porcentajes fijos).
-- Multiplicador de volumen ≤ 1,5. **Nunca 2x**: eso es martingala.
-- **Take profit: % fijo sobre el precio promedio de entrada**, no un precio fijo. Así, cada orden de seguridad que se llena mejora el promedio y acerca el objetivo. Valor inicial: 1,5–2% de movimiento de precio; el definitivo sale del backtest (comparar 1%, 1,5%, 2% y 3%).
-  - Ojo: % de precio no es % de ROI. Con 3x, un 1,5% de precio es ~4,5% de ROI. Confirmar en la app cuál pide Binance y armar el bloque "Configurar en Binance" con el que corresponda.
-- **Stop loss obligatorio** donde la tendencia deja de valer: cierre de 4h al otro lado de la EMA50, o más allá del último swing.
-- Apalancamiento: 2–3x.
-- **Peor caso** (todas las órdenes llenas y toca el stop): ≤ 5% del capital. Si no se cumple, se achica la orden base; si aun así no llega al `minNotional`, se rechaza.
+- **Órdenes DCA dinámicas:** de 2 a 5 después de la base. Se elige la mayor cantidad que cumpla a la vez los mínimos del par en cada orden, el peor caso y la distancia al stop.
+- **Separación:** la orden k queda a k ATR(14) de 1h de la entrada (Price Deviation Multiplier 1), no a porcentajes fijos.
+- **Margen:** la DCA 1 vale 1,5 × la base y cada siguiente, 1,5 × la anterior. El multiplicador va sobre el **margen en USDT**, como lo hace Binance. Tope duro 1,5: **nunca 2x**, eso es martingala.
+- **Stop loss obligatorio:** el más lejano entre la EMA50 de 4h y el mínimo (long) o máximo (short) de las últimas 10 velas de 4h. Se rechaza si queda a menos de (última orden + 0,5 ATR) de la entrada, porque esa orden no se llenaría antes del stop. Se carga en Binance como **% desde la base**.
+- **Take profit: 1,5% sobre el precio promedio**, no un precio fijo: cada orden que se llena mejora el promedio y acerca el objetivo. El definitivo sale del backtest (comparar 1%, 1,5%, 2% y 3%). Que el TP se mida sobre el precio promedio sale de la fórmula oficial de Binance y falta verlo en la pantalla de la app.
+  - Ojo: % de precio no es % de ROI. El ROI depende del apalancamiento de cada plan: con 2x, un 1,5% de precio es ~3% de ROI (con 5x, ~7,5%).
+- **Apalancamiento:** el mínimo necesario, hasta 5x (ver TB-11 en `docs/risk-and-goals.md`).
+- **Peor caso** (todas las órdenes llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula con lo que arma Binance desde los campos que se cargan (márgenes redondeados a 2 decimales, cantidades truncadas al `stepSize`). Cada orden tiene que cumplir `minQty` y `minNotional` del par. Si no hay una cantidad de órdenes que lo cumpla, se rechaza.
+- **Redondeo:** la desviación y el Stop Loss % se escriben con 2 decimales de porcentaje (`fieldPctDecimals` = 4 decimales de fracción, 0.0296 = 2,96%). El stop se redondea hacia adentro (el % baja) y todo se calcula desde esos valores ya redondeados.
 
-**Recomendar cerrar cuando:** ADX(14) < 20, o el régimen pasa a lateral.
+**Velas:** se rechazan las que tienen valores no finitos o incoherentes, las desordenadas o con un intervalo distinto, las desalineadas (1h a la hora, 4h a 00/04/08/12/16/20 UTC), la 4h que termina después de la última 1h (miraría el futuro) y la 4h vieja (que no es la última cerrada). Hacen falta al menos 200 velas de 1h y 60 de 4h.
+
+**Recomendar cerrar cuando:** el régimen confirmado pasa a lateral, o a la tendencia contraria al lado (long con bajista, short con alcista), o el ADX(14) de 4h baja de 20. Con régimen dudoso no se cierra por régimen.
+
+**Ejemplo (capital $20, SOLUSDT, long):** entrada 151,59 y stop 147,10 (el crudo es 147,09; el Stop Loss % sale 2,96% hacia adentro). El ATR de 1h es ~0,64. El asesor arma 2 órdenes DCA con apalancamiento 2x, y el peor caso es de ~0,99 USDT (el tope es 1, el 5% de $20). Con $200 el mismo escenario da 5 órdenes DCA.
+
+**Pendiente de confirmar en la app de Binance:** cuántos decimales acepta cada campo, si el TP es % de precio, si el Stop Loss % se mide desde la base, el mínimo por orden y cómo redondea el stop.
 
 ## 4. La señal
 
