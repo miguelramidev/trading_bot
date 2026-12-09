@@ -7,7 +7,7 @@ import { startFakeWsServer, type FakeWsServer } from '../../tests/helpers/fake-w
 import { createBinanceAdapter } from './binance-adapter.js';
 import type { KlineSubscription } from './types.js';
 
-const fakeSdk = vi.hoisted(() => ({ checkServerTime: vi.fn() }));
+const fakeSdk = vi.hoisted(() => ({ checkServerTime: vi.fn(), getFundingRateHistory: vi.fn() }));
 
 vi.mock('./rest.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./rest.js')>();
@@ -56,6 +56,7 @@ describe('createBinanceAdapter: reconexión del websocket', () => {
     opens.length = 0;
     vi.clearAllMocks();
     fakeSdk.checkServerTime.mockReset();
+    fakeSdk.getFundingRateHistory.mockReset();
   });
 
   afterEach(async () => {
@@ -166,5 +167,40 @@ describe('createBinanceAdapter: reconexión del websocket', () => {
     await adapter.clock.sync(); // sin ban vigente: sale enseguida
     expect(calls).toHaveLength(3);
     expect((calls[2] ?? 0) - (calls[1] ?? 0)).toBeLessThan(100);
+  });
+});
+
+describe('createBinanceAdapter: funding histórico', () => {
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fakeSdk.getFundingRateHistory.mockReset();
+  });
+
+  it('getFundingRateHistory pide al SDK con los parámetros dados y devuelve filas ya convertidas', async () => {
+    fakeSdk.getFundingRateHistory.mockResolvedValue({
+      data: () =>
+        Promise.resolve([
+          { symbol: 'SOLUSDT', fundingTime: 1_700_000_000_000, fundingRate: '-0.00005230', markPrice: '' },
+          { symbol: 'SOLUSDT', fundingTime: 1_700_028_800_000, fundingRate: '0.0001', markPrice: '62.5' },
+        ]),
+      status: 200,
+      headers: {},
+      rateLimits: [],
+    });
+    const adapter = createBinanceAdapter(parseMarketConfig({ symbols: ['SOLUSDT'], intervals: ['1h'] }), logger);
+    const rows = await adapter.getFundingRateHistory('SOLUSDT', { startTime: 1, endTime: 2, limit: 1000 });
+    expect(fakeSdk.getFundingRateHistory).toHaveBeenCalledWith({ symbol: 'SOLUSDT', startTime: 1, endTime: 2, limit: 1000 });
+    expect(rows).toEqual([
+      { symbol: 'SOLUSDT', fundingTime: 1_700_000_000_000, fundingRate: -0.0000523, markPrice: null },
+      { symbol: 'SOLUSDT', fundingTime: 1_700_028_800_000, fundingRate: 0.0001, markPrice: 62.5 },
+    ]);
+  });
+
+  it('propaga una respuesta mal formada como error', async () => {
+    fakeSdk.getFundingRateHistory.mockResolvedValue({ data: () => Promise.resolve({ no: 'lista' }), status: 200, headers: {}, rateLimits: [] });
+    const adapter = createBinanceAdapter(parseMarketConfig({ symbols: ['SOLUSDT'], intervals: ['1h'] }), logger);
+    await expect(adapter.getFundingRateHistory('SOLUSDT', { startTime: 1, endTime: 2, limit: 10 })).rejects.toThrow();
   });
 });

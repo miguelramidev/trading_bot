@@ -1,4 +1,4 @@
-// Tipos públicos de src/exchange/: velas, filtros de par, funding y la interfaz ExchangeAdapter.
+// Tipos públicos de src/exchange/: velas, filtros de par, funding (actual e histórico) y la interfaz ExchangeAdapter.
 // Los usan el resto del bot y los tests; ningún otro módulo importa el SDK de Binance.
 import type { Logger } from 'pino';
 
@@ -57,6 +57,15 @@ export interface Funding {
   time: number;
 }
 
+/** Una fila del funding histórico (fundingRate). La tasa es una fracción (0.0001 = 0,01 %); `markPrice` es null si Binance la manda vacía (filas viejas). */
+export interface FundingRateRow {
+  symbol: string;
+  /** ms UTC, tal cual lo entrega Binance. */
+  fundingTime: number;
+  fundingRate: number;
+  markPrice: number | null;
+}
+
 /** Estado de la conexión del websocket. */
 export type StreamState = 'connecting' | 'open' | 'down';
 
@@ -82,6 +91,8 @@ export interface ExchangeAdapter {
   /** Solo velas cerradas, en orden ascendente. */
   getKlines(symbol: string, interval: Interval, opts: { startTime?: number; limit: number }): Promise<Candle[]>;
   getFunding(symbols: readonly string[]): Promise<Map<string, Funding>>;
+  /** Funding histórico en orden ascendente; `startTime` y `endTime` inclusivos (ms UTC), `limit` máximo 1000. Se pagina subiendo `startTime`. */
+  getFundingRateHistory(symbol: string, opts: { startTime: number; endTime: number; limit: number }): Promise<FundingRateRow[]>;
   subscribeKlines(series: readonly SeriesKey[], handlers: KlineHandlers): KlineSubscription;
 }
 

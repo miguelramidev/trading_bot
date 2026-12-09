@@ -50,6 +50,7 @@ export function createBinanceAdapter(config: MarketConfig, logger: ExchangeLogge
     getExchangeInfo: (symbols) => rest.getExchangeInfo(symbols),
     getKlines: (symbol, interval, opts) => rest.getKlines(symbol, interval, opts),
     getFunding: (symbols) => rest.getFunding(symbols),
+    getFundingRateHistory: (symbol, opts) => rest.getFundingRateHistory(symbol, opts),
     subscribeKlines(series: readonly SeriesKey[], handlers: KlineHandlers) {
       return createKlineStream({
         series,

@@ -1,0 +1,149 @@
+# Backtest
+
+Guía para simular de 1 a 2 años el Grid neutral y el DCA con las mismas funciones que usa el bot (`strategies/`, `risk/`), con comisiones, funding histórico real y deslizamiento, y decidir con números si cada estrategia se aprueba (criterios en `docs/strategy.md`, sección 6). El diseño y sus razones están en `docs/design/TB-16-backtest.md`.
+
+- **Qué necesita:** nada de key ni archivo de entorno, ni red, ni la base de Neon. Lee solo la caché local (`data/candles/candles.db`, ver `docs/candles.md`).
+- **Qué produce:** tablas en la consola y un JSON en `data/backtest/` (ignorado por git).
+
+## Qué mide y qué no
+
+- **Mide el sistema solo:** el backtest toma **todas** las señales que pasan `risk/`, sin elegir ninguna.
+- **No mide las decisiones del CEO:** en papel y real el CEO elige qué señales tomar, y ese resultado puede ser mejor o peor. Eso se compara después, con las métricas de "todas" contra "tomadas" (cada operación marca si fue tomada; en el backtest todas lo son).
+
+Esta aclaración sale en la consola y en el JSON (`whatItMeasures`).
+
+## 1. Preparar los datos
+
+Hacen falta velas de 1h y 4h, el funding histórico y los filtros de los pares. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo) y el funding desde `from − 24 h`. Con `--from 2024-12-01`:
+
+```bash
+pnpm candles:sync --from 2024-06-14
+pnpm funding:sync --from 2024-11-30
+```
+
+1. `candles:sync` con `--from` unos 170 días antes de la fecha de inicio del backtest (el uso completo está en `docs/candles.md`).
+2. `funding:sync` con `--from` un día antes. Baja el funding de cada par y, al final, sus filtros (`tickSize`, `stepSize`, `minQty`, `minNotional`) desde `exchangeInfo`.
+
+Los dos usan los pares de `src/config/market.ts` si no pasás `--symbol`. Correrlos de nuevo es seguro: solo bajan lo que falta. El detalle de `funding:sync` está en `docs/candles.md`.
+
+Si falta algo, `pnpm backtest` termina con error y dice qué comando correr y con qué fecha (`MissingCandlesError`, `MissingFundingError` o `MissingFiltersError`).
+
+## 2. Correrlo
+
+```bash
+pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
+```
+
+| Opción | Qué hace | Por defecto |
+| --- | --- | --- |
+| `--strategy` | `grid`, `dca` o `all` | obligatoria |
+| `--symbol` | Un par en USDT (`SOLUSDT`) o `all` (los pares de `src/config/market.ts`). Todos los pares comparten una cuenta | obligatoria |
+| `--from` | Primer día (`AAAA-MM-DD`, UTC) | obligatoria |
+| `--to` | Último día, inclusive. Nunca pasa de la última vela de 4h cerrada | obligatoria |
+| `--mode` | `study` (estudio completo) o `single` (una sola corrida) | `study` |
+| `--dca-tp` | Take profit del DCA (fracción, por ejemplo `0.02`). Solo con `--mode single`. Se valida con los mismos límites que `src/config/dca.ts` | `dca.takeProfitPct` (0.015) |
+| `--grid-range` | Rango del Grid en velas de 4h (30 a 50). Solo con `--mode single` | `grid.rangeCandles` (40) |
+| `--capital` | `fixed` o `ladder`. Solo con `--mode single` | `fixed` |
+| `--help`, `-h` | Muestra el uso y termina | |
+
+- **Modo estudio** (el normal): el estudio completo de la sección 3. Con `--dca-tp`, `--grid-range` o `--capital` da error.
+- **Modo suelto** (`--mode single`): una sola corrida sobre `[from, to]` con la configuración, o con los valores que pases. Sirve para depurar o mirar un caso:
+
+```bash
+pnpm backtest --strategy dca --symbol SOLUSDT --from 2025-01-01 --to 2025-06-30 --mode single --dca-tp 0.02
+```
+
+Códigos de salida: **0** si terminó (aunque una estrategia no se apruebe); **1** si hay un argumento inválido, faltan datos o el período es demasiado corto para partirlo en 70/30 (hace falta al menos un día en cada tramo).
+
+## 3. El estudio
+
+1. **Corte 70/30.** `corte = from + 70% de (to − from)`, redondeado hacia abajo a las 00:00 UTC. Optimización: el 70% más viejo. Validación: el 30% más nuevo. La validación arranca con la cuenta nueva ($20, sin estado de riesgo) y usa las velas anteriores como historia.
+2. **Optimización** (corrida fija, solo el tramo de optimización, cada estrategia sola). Se prueban dos parámetros, uno por estrategia:
+   - DCA, `takeProfitPct`: 1%, 1,5%, 2% y 3% (`dcaTakeProfitCandidates`).
+   - Grid, `rangeCandles`: 30, 40 y 50 (`gridRangeCandidates`).
+3. **Elección por meseta.** El puntaje de cada valor es el promedio de la expectativa por operación (USDT) del valor y de sus vecinos en la lista. Se elige el mayor puntaje entre los valores con **30 operaciones o más**. Si empatan, gana el valor por defecto de la config. Si ningún valor llega a 30, no se elige por meseta: queda el valor por defecto y se marca `lowSample`.
+4. **Validación**, una sola vez y con los valores elegidos, con costos normales y con **costos ×2** (comisiones y deslizamiento multiplicados por `stressCostMultiplier`; los planes se arman con los costos normales, así que son las mismas señales con una ejecución más cara). Con `--strategy all` se suma una corrida **combinada** (las dos estrategias comparten la cuenta).
+5. **Corrida fija, sin pausa.** Las corridas del estudio usan $20 constantes: `stage_drawdown` no se puede disparar. El informe dice en qué fecha se habría pausado el bot (`stageDrawdownWouldPauseAt` en el JSON; "Caída de la etapa" en la consola).
+6. **Escalera**, sobre **todo el período** y con los valores elegidos. Es informativa: no decide la aprobación. El plan de cada señal se arma con el capital realizado actual. Etapa 1: $20 hasta llegar a $25. Etapa 2: lo que haya más un depósito de $15, hasta $50. Termina con `goal_reached` (llegó a $50), `paused` (`risk/` devolvió `stage_drawdown`: no se toman más señales y la corrida termina cuando cierra lo abierto) o `end_of_data`.
+7. **Veredicto**, por estrategia: **APROBADA** si cumple las tres condiciones; si no, `NO (...)` con la que falla:
+
+   | Condición | Cómo se mide |
+   | --- | --- |
+   | Expectativa positiva | Expectativa en USDT de la validación (costos normales) mayor que 0 |
+   | Drawdown | Menor que 30% (`maxDrawdownForApproval`) en la corrida de optimización con el valor elegido **y** en la de validación |
+   | Operaciones | Optimización (valor elegido) más validación: 100 o más (`minTradesForApproval`) |
+
+   La columna de costos ×2 se muestra para comparar; no entra en el veredicto. La combinada no lleva veredicto.
+
+Los valores de `backtest` salen de `src/config/backtest.ts`.
+
+## 4. Reglas de llenado (pesimistas)
+
+Todo lo decidido al cierre de una vela de 1h se ejecuta en la **apertura de la siguiente**. En el cierre de 4h también se evalúa si cerrar un bot abierto (`shouldCloseGrid`, `shouldCloseDca`); el cierre se ejecuta en la apertura siguiente. El Grid se evalúa solo en los cierres de 4h; el DCA, en cada cierre de 1h.
+
+- **Entrada a mercado** (la base del DCA): precio de apertura con el deslizamiento en contra (`risk.slippageRate`) y comisión taker (`risk.takerFeeRate`). Las DCA y el stop se calculan con ese precio real de la base.
+- **Órdenes límite** (la grilla y las DCA, comisión maker `grid.makerFeeRate`): se llenan solo si el precio las **atraviesa** (compra: `low` por debajo del nivel; venta: `high` por encima). Tocar el nivel no alcanza.
+- **Stops:** se disparan al **tocar** el nivel y salen a mercado, con deslizamiento y comisión taker. Si la vela abre más allá del stop, se sale en la apertura.
+- **DCA, stop y TP en la misma vela:** gana el stop. Si el stop se toca, antes se llenan las DCA pendientes que están entre el precio y el stop. En la vela en que se llena una orden (la base incluida), el TP no se evalúa. El TP sale con comisión taker y sin deslizamiento, igual que supone `risk/`.
+- **Grid, varios niveles en una vela:** se simulan los dos recorridos posibles (apertura→máximo→mínimo→cierre y apertura→mínimo→máximo→cierre) y se queda el de menor patrimonio. Cada intervalo hace como mucho un ciclo por vela.
+- **Cierres programados** (`close_signal`, `out_of_range`, `adx_trend`) y el fin del período (`end_of_data`, al cierre de la última vela): a mercado, con deslizamiento y comisión taker.
+- **Funding:** se cobra (o paga) con las filas reales de `fundingRate`, sin suponer 8 h: `− posición firmada × precio de marca × tasa`. Un largo paga con tasa positiva. Si la fila no trae precio de marca, se usa la apertura de esa hora (`fundingMarkFallbacks`). La tasa que ven las decisiones es la última **liquidada** hasta ese momento (sin ninguna, 0).
+- **Liquidación (DCA):** si el precio de salida llega a la liquidación estimada (salvo en el TP), la pérdida bruta se corta en el margen puesto, las comisiones y el funding se suman aparte, y el motivo de salida pasa a `liquidation`.
+
+Motivos de salida: DCA: `take_profit`, `stop`, `liquidation`, `close_signal`, `end_of_data`. Grid: `stop_bottom`, `stop_top`, `out_of_range`, `adx_trend`, `end_of_data`.
+
+Los huecos de velas: si la ventana de una evaluación cruza un hueco de 1h o de 4h, no se evalúa y queda como `skipped_gap` (no cuenta como señal).
+
+## 5. Cómo leer el resultado
+
+### Tabla de consola
+
+Secciones, en orden: "Qué mide y qué no"; Optimización (cada valor con n, % de aciertos, expectativa, meseta y el elegido); Validación; "Caída de la etapa (corrida fija)"; Señales; Escalera (etapas, fechas y motivo de fin); y al final la ruta del JSON.
+
+Columnas de la validación:
+
+| Columna | Qué es |
+| --- | --- |
+| `n` | Operaciones (un bot, desde que se abre hasta que se cierra) |
+| `Aciertos` | % con neto mayor que 0 |
+| `Ganancia prom.` / `Pérdida prom.` | Promedio de las ganadoras y de las no ganadoras (USDT) |
+| `Exp. USDT` / `Exp. %` / `Exp. R` | Expectativa por operación: en USDT, en % del capital de la señal y en múltiplos del riesgo del plan (1R = `maxLossUsdt`) |
+| `PF` | Profit factor; `sin pérdidas` si no hubo ninguna |
+| `DD` | Drawdown máximo, medido sobre el patrimonio al cierre de cada vela de 1h |
+| `Racha` | Racha más larga de operaciones seguidas sin ganancia |
+| `Comisiones` / `Funding` | Totales en USDT; el funding va con signo (positivo cobrado) |
+| `Exp. USDT x2` | Expectativa con costos ×2 |
+| `Veredicto` | `APROBADA` o `NO (...)` |
+| `Nota` | `sin significancia` si n es menor que 30 |
+
+La sección de señales cuenta cada evaluación con setup: emitidas, tomadas, huecos saltados y rechazos por código (`grid:...`, `dca:...`, `risk:...`). Un mismo retroceso del DCA que se cumple dos horas seguidas suma dos veces. También dice cuántos planes salieron con el mínimo de grillas o de órdenes DCA con $20, y cuántas señales tomadas no se abrieron (`entriesDropped`: la base quedó en cantidad 0, faltaba la vela por un hueco o terminó el período).
+
+### JSON
+
+Se guarda en `data/backtest/<AAAAMMDD-HHmmss>-<strategy>-<symbol>.json` (hora UTC de la corrida, `symbol` en minúsculas; la carpeta se crea sola) en una sola línea. Campos principales (`schemaVersion: 1`):
+
+| Campo | Qué tiene |
+| --- | --- |
+| `createdAt`, `command` | Cuándo se corrió y los argumentos |
+| `whatItMeasures` | La aclaración de "Qué mide y qué no" |
+| `assumptions` | `filters` por par (con `fetchedAt`), `costs`, `configs` (`grid`, `dca`, `risk`, `regime`, `backtest`) y `fillRules` |
+| `data.<par>` | `historyFrom`, cantidad de velas, `candleGaps` (`1h` y `4h`), `fundingRows`, `fundingGaps` y `fundingMarkFallbacks` |
+| `split`, `optimization`, `validation`, `ladder`, `approval` | Solo en modo estudio. `optimization.chosen` lleva los valores elegidos y `lowSample`; `validation.<estrategia>` lleva `base` y `costsX2`; `approval.<estrategia>` lleva cada condición, `trades` y `pass` |
+| `run` | Solo en modo suelto: la corrida |
+
+Cada corrida (`RunReport`) trae: `params`, `capitalMode`, `period`, `endReason`, `finalCapital`, `metrics` (`all`, `byStrategy`, `bySymbol`, `byStrategySymbol`), `signals`, `planStats` (histogramas de grillas y de órdenes DCA, y cuántos con el mínimo), `dcaDetail` y `gridDetail` (operaciones por motivo de salida; en el DCA, histograma de órdenes llenas y cuántas tocaron el stop con todas llenas; `lossOverPlanned`: operaciones que perdieron más que el 1R del plan), `stageDrawdownWouldPauseAt`, `entriesDropped`, `stages` (solo la escalera), `trades` y `equityDaily` (un punto por día). Cada operación guarda su resumen, no cada llenado del Grid.
+
+Huecos: `candleGaps` y `fundingGaps` dicen dónde faltan datos. En un hueco de funding no se cobra nada, que es lo optimista: si hay muchos, desconfiá del resultado.
+
+## 6. Limitaciones conocidas
+
+- **Sesgo de supervivencia:** los pares se eligieron hoy porque siguen vivos y líquidos. Los resultados son una cota optimista.
+- **Filtros de hoy en todo el período:** `minNotional` y `tickSize` son los del último `funding:sync` (`fetchedAt` en el JSON), aunque los precios hayan sido otros. Responde a las reglas que va a encontrar el CEO hoy.
+- **Último precio y no mark price para los stops:** Binance dispara los stops por mark price. La diferencia es chica en pares líquidos.
+- **Ambigüedad dentro de la vela de 1h:** no se sabe el orden del máximo y el mínimo. Se toma el peor caso (stop primero, atravesar para llenar, el peor recorrido en el Grid).
+- **Liquidación:** en el DCA se revisa solo en el precio de salida. En el Grid no se modela: supone que el plan pasó por `risk/` (hasta 5x y liquidación a por lo menos 2 veces la distancia del stop).
+- **Cobertura del funding:** `funding:sync` confirma la cobertura hasta 1 h antes de ahora. Una fila que Binance publique más tarde queda como hueco visible, no se inventa.
+- **Tasa de funding de decisión:** la última liquidada, no la estimada del próximo cobro que usa el bot en vivo (`premiumIndex`). Puede cambiar algún rechazo `funding_extreme` o `cost_to_profit` en el borde.
+- **Entrada en la apertura siguiente:** el CEO tarda minutos en cargar el bot; el deslizamiento ya lo cubre en parte.
+- **Orden de los pares:** si dos pares dan señal en la misma vela, toma el único bot el primero de `src/config/market.ts`.
+- **Sobreajuste:** hay solo siete variantes, meseta, `lowSample` y costos ×2, pero la validación se mira una sola vez; no la repitas ajustando parámetros.

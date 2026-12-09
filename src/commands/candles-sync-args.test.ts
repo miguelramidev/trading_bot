@@ -1,6 +1,6 @@
 // Tests de parseCandlesSyncArgs: valores por defecto, --to como día inclusivo topado al reloj, repetidos y errores de argumentos.
 import { describe, expect, it } from 'vitest';
-import { CandlesSyncArgsError, parseCandlesSyncArgs } from './candles-sync-args.js';
+import { CandlesSyncArgsError, FUNDING_SYNC_USAGE, parseCandlesSyncArgs } from './candles-sync-args.js';
 
 const defaults = { symbols: ['SOLUSDT', 'BTCUSDT'], intervals: ['1h', '4h'] } as const;
 const NOW = Date.UTC(2026, 11, 9, 12, 30);
@@ -127,5 +127,41 @@ describe('parseCandlesSyncArgs: errores', () => {
 
   it('rechaza una opción sin valor', () => {
     expectError(['--from'], /Uso: pnpm candles:sync/);
+  });
+});
+
+describe('parseCandlesSyncArgs: modo funding (allowInterval: false)', () => {
+  const funding = (...argv: string[]) => parseCandlesSyncArgs(argv, defaults, NOW, { allowInterval: false });
+
+  it('rechaza --interval con el uso de funding:sync', () => {
+    expect(() => funding('--from', '2026-12-01', '--interval', '1h')).toThrow(CandlesSyncArgsError);
+    expect(() => funding('--from', '2026-12-01', '--interval', '1h')).toThrow(/--interval/);
+    expect(() => funding('--from', '2026-12-01', '--interval', '1h')).toThrow(FUNDING_SYNC_USAGE);
+  });
+
+  it('rechaza --interval aunque su valor sea inválido, sin confundirlo con el error de temporalidad', () => {
+    expect(() => funding('--from', '2026-12-01', '--interval', '2h')).toThrow(/Opción desconocida: --interval/);
+  });
+
+  it('sin --from muestra el uso de funding, no el de velas', () => {
+    expect(() => funding()).toThrow(FUNDING_SYNC_USAGE);
+    expect(() => funding()).not.toThrow(/--interval <15m/);
+  });
+
+  it('el uso de funding no menciona --interval', () => {
+    expect(FUNDING_SYNC_USAGE).toContain('pnpm funding:sync');
+    expect(FUNDING_SYNC_USAGE).not.toContain('--interval');
+  });
+
+  it('sigue aceptando --from, --to y --symbol', () => {
+    const request = funding('--from', '2026-12-01', '--to', '2026-12-03', '--symbol', 'ethusdt');
+    expect(request.symbols).toEqual(['ETHUSDT']);
+    expect(request.from).toBe(Date.UTC(2026, 11, 1));
+    expect(request.to).toBe(Date.UTC(2026, 11, 3, 23, 59, 59, 999));
+  });
+
+  it('por defecto (sin opciones) sigue aceptando --interval', () => {
+    expect(parse('--from', '2026-12-01', '--interval', '4h').intervals).toEqual(['4h']);
+    expect(parseCandlesSyncArgs(['--from', '2026-12-01', '--interval', '4h'], defaults, NOW, {}).intervals).toEqual(['4h']);
   });
 });

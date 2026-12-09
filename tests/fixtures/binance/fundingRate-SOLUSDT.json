@@ -1,0 +1,7 @@
+[
+  { "symbol": "SOLUSDT", "fundingTime": 1700000000000, "fundingRate": "0.00010000", "markPrice": "" },
+  { "symbol": "SOLUSDT", "fundingTime": 1700028800000, "fundingRate": "-0.00005230", "markPrice": "62.15000000" },
+  { "symbol": "SOLUSDT", "fundingTime": 1700057600000, "fundingRate": "0.00010000", "markPrice": "62.80000000" },
+  { "symbol": "SOLUSDT", "fundingTime": 1700086400000, "fundingRate": "0.00023400", "markPrice": "63.42000000" },
+  { "symbol": "SOLUSDT", "fundingTime": 1700115200000, "fundingRate": "0.00010000", "markPrice": "61.90000000" }
+]

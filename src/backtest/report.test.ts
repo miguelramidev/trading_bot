@@ -1,0 +1,326 @@
+// Prueba el informe del backtest (TB-16, parte 7): el JSON (`schemaVersion` 1, aclaración de qué mide, reglas de llenado, un punto de
+// patrimonio por día, fechas ISO) y las tablas de consola (primera sección, columnas, "sin significancia", veredicto). Parte de un
+// estudio corrido sobre velas sintéticas (tests/helpers/backtest-scenarios.ts); sin red, base ni reloj.
+import { describe, expect, it } from 'vitest';
+import { cycleBars, symbolDataFrom1h, T0, fastRegimeConfig, type Cycle } from '../../tests/helpers/backtest-scenarios.js';
+import { defaultBacktestConfig, parseBacktestConfig } from '../config/backtest.js';
+import { defaultDcaConfig } from '../config/dca.js';
+import { defaultGridConfig } from '../config/grid.js';
+import { defaultRiskConfig } from '../config/risk.js';
+import { FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson, type ReportMeta } from './report.js';
+import { costsOf, runSingle, runStudy, type StudyConfigs } from './study.js';
+
+const DAY = 86_400_000;
+const SYMBOL = 'SOLUSDT';
+const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const ISO_SECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+const cycles: Cycle[] = Array.from({ length: 40 }, (_, i) => ({ trend: 30, pullback: 6, after: i % 3 === 2 ? 'stop' : 'tp' }));
+const bars = cycleBars(cycles);
+const data = { [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) };
+const days = Math.floor(bars.length / 24);
+const request = { strategies: ['dca', 'grid'] as const, symbols: [SYMBOL], from: T0, to: T0 + days * DAY };
+
+const defaults: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
+const lenient: StudyConfigs = { ...defaults, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
+
+function metaFor(configs: StudyConfigs, mode: 'study' | 'single' = 'study'): ReportMeta {
+  return {
+    createdAt: Date.UTC(2026, 2, 10, 9, 30, 15, 789),
+    command: { strategy: 'all', symbol: SYMBOL, from: '2024-01-01', to: '2024-03-05', mode },
+    data,
+    configs: { ...configs, regime: fastRegimeConfig },
+    costs: costsOf(configs),
+  };
+}
+
+const study = runStudy(data, request, defaults);
+const approvedStudy = runStudy(data, { ...request, strategies: ['dca'] }, lenient);
+
+function asRecord(value: unknown): Record<string, unknown> {
+  expect(value).toBeTypeOf('object');
+  return value as Record<string, unknown>;
+}
+
+describe('studyJson', () => {
+  const json = studyJson(study, metaFor(defaults));
+
+  it('lleva schemaVersion 1 y la hora de la corrida en ISO sin milisegundos', () => {
+    expect(REPORT_SCHEMA_VERSION).toBe(1);
+    expect(json['schemaVersion']).toBe(1);
+    expect(json['createdAt']).toBe('2026-03-10T09:30:15Z');
+    expect(json['createdAt']).toMatch(ISO_SECONDS);
+  });
+
+  it('dice que mide el sistema solo y no las decisiones del CEO', () => {
+    expect(json['whatItMeasures']).toBe(WHAT_IT_MEASURES);
+    const text = String(json['whatItMeasures']);
+    expect(text).toContain('sistema solo');
+    expect(text).toContain('No mide las decisiones del CEO');
+  });
+
+  it('incluye las reglas de llenado y los supuestos', () => {
+    const assumptions = asRecord(json['assumptions']);
+    expect(assumptions['fillRules']).toBe(FILL_RULES);
+    expect(String(assumptions['fillRules']).length).toBeGreaterThan(50);
+    expect(assumptions['costs']).toEqual({ makerFeeRate: 0.0002, takerFeeRate: 0.0005, slippageRate: 0.0005 });
+    expect(Object.keys(asRecord(assumptions['configs']))).toEqual(expect.arrayContaining(['grid', 'dca', 'risk', 'regime', 'backtest']));
+    const filters = asRecord(asRecord(assumptions['filters'])[SYMBOL]);
+    expect(filters).toMatchObject({ tickSize: 0.01, stepSize: 0.001, minQty: 0.001, minNotional: 1 });
+    expect(String(filters['fetchedAt'])).toMatch(ISO_MS);
+  });
+
+  it('guarda el comando tal como se escribió', () => {
+    expect(json['command']).toEqual({ strategy: 'all', symbol: SYMBOL, from: '2024-01-01', to: '2024-03-05', mode: 'study' });
+  });
+
+  it('resume los datos por par con velas, huecos y funding', () => {
+    const d = asRecord(asRecord(json['data'])[SYMBOL]);
+    expect(d).toMatchObject({ candles1h: bars.length, candles4h: bars.length / 4, fundingRows: 0, fundingMarkFallbacks: 0, fundingGaps: [] });
+    expect(d['historyFrom']).toBe('2024-01-01T00:00:00.000Z');
+    expect(d['candleGaps']).toEqual({ '1h': [], '4h': [] });
+  });
+
+  it('trae el corte, la optimización, la validación (base y costos x2), la escalera y la aprobación', () => {
+    const split = asRecord(json['split']);
+    expect(asRecord(split['optimization'])['from']).toBe('2024-01-01T00:00:00.000Z');
+    expect(asRecord(split['optimization'])['to']).toBe(asRecord(split['validation'])['from']);
+    const optimization = asRecord(json['optimization']);
+    expect((optimization['dca'] as unknown[]).length).toBe(4);
+    expect((optimization['grid'] as unknown[]).length).toBe(3);
+    expect(asRecord((optimization['dca'] as unknown[])[0])).toMatchObject({ takeProfitPct: 0.01 });
+    expect(asRecord((optimization['grid'] as unknown[])[0])).toMatchObject({ rangeCandles: 30 });
+    expect(asRecord((optimization['dca'] as unknown[])[0])).toHaveProperty('plateauScore');
+    expect(asRecord((optimization['dca'] as unknown[])[0])).toHaveProperty('eligible');
+    expect(optimization['chosen']).toEqual(study.optimization.chosen);
+    const validation = asRecord(json['validation']);
+    expect(Object.keys(validation).sort()).toEqual(['combined', 'dca', 'grid']);
+    expect(Object.keys(asRecord(validation['dca'])).sort()).toEqual(['base', 'costsX2']);
+    expect(asRecord(json['ladder'])['capitalMode']).toBe('ladder');
+    expect(json['approval']).toEqual(study.approval);
+  });
+
+  it('con una sola estrategia no trae claves de la otra', () => {
+    const only = studyJson(runStudy(data, { ...request, strategies: ['dca'] }, defaults), metaFor(defaults));
+    const validation = asRecord(only['validation']);
+    expect(Object.keys(validation)).toEqual(['dca']);
+    expect(asRecord(only['approval'])).not.toHaveProperty('grid');
+    expect(asRecord(only['optimization'])['grid']).toEqual([]);
+  });
+
+  it('se puede escribir como JSON y leer de nuevo sin perder nada', () => {
+    const text = JSON.stringify(json);
+    expect(JSON.parse(text)).toEqual(json);
+    expect(text).not.toContain('undefined');
+  });
+
+  it('no deja milisegundos numéricos en las fechas: todas son ISO', () => {
+    const run = asRecord(asRecord(json['validation'])['combined']);
+    const period = asRecord(run['period']);
+    expect(String(period['from'])).toMatch(ISO_MS);
+    expect(String(period['to'])).toMatch(ISO_MS);
+    const trades = run['trades'] as Record<string, unknown>[];
+    expect(trades.length).toBeGreaterThan(0);
+    for (const trade of trades) {
+      expect(String(trade['openedAt'])).toMatch(ISO_MS);
+      expect(String(trade['closedAt'])).toMatch(ISO_MS);
+    }
+  });
+});
+
+describe('runReportJson', () => {
+  it('guarda un punto de patrimonio por día UTC, el último del día', () => {
+    const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
+    const report = runReportJson(run);
+    const daily = report['equityDaily'] as { t: string; equity: number }[];
+    const distinctDays = new Set(run.equity.map((p) => new Date(p.t).toISOString().slice(0, 10)));
+    expect(run.equity.length).toBeGreaterThan(distinctDays.size);
+    expect(daily).toHaveLength(distinctDays.size);
+    expect(new Set(daily.map((p) => p.t.slice(0, 10))).size).toBe(daily.length);
+    for (const point of daily) expect(point.t).toMatch(ISO_MS);
+    // El punto del último día es el último patrimonio de la corrida.
+    expect(daily[daily.length - 1]?.equity).toBe(run.equity[run.equity.length - 1]?.equityUsdt);
+    // Orden cronológico.
+    expect([...daily].sort((a, b) => a.t.localeCompare(b.t))).toEqual(daily);
+  });
+
+  it('en la corrida fija no trae etapas; en la escalera sí, con fechas ISO', () => {
+    const fixed = runReportJson(runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed'));
+    expect(fixed).not.toHaveProperty('stages');
+    const ladder = runReportJson(runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'ladder'));
+    const stages = ladder['stages'] as Record<string, unknown>[];
+    expect(stages.length).toBeGreaterThan(0);
+    expect(stages[0]).toMatchObject({ stage: 1, startCapital: 20 });
+    expect(String(stages[0]?.['start'])).toMatch(ISO_MS);
+  });
+
+  it('trae las métricas, las señales y el detalle por estrategia', () => {
+    const report = runReportJson(runSingle(data, request, defaults, 'fixed'));
+    expect(Object.keys(report)).toEqual(
+      expect.arrayContaining(['params', 'capitalMode', 'period', 'endReason', 'finalCapital', 'metrics', 'signals', 'planStats', 'dcaDetail', 'gridDetail', 'trades', 'equityDaily']),
+    );
+    expect(asRecord(asRecord(report['metrics'])['all'])).toHaveProperty('expectancyUsdt');
+    expect(report['endReason']).toBe('end_of_data');
+    expect(report['stageDrawdownWouldPauseAt']).toBeNull();
+  });
+});
+
+describe('capital fijo y caída de la etapa tomados de la configuración', () => {
+  const custom: StudyConfigs = {
+    ...defaults,
+    backtest: parseBacktestConfig({ fixedCapital: 30, ladderStages: [{ target: 40 }, { deposit: 15, target: 80 }] }),
+    risk: { ...defaultRiskConfig, stageDrawdownPause: 0.2 },
+  };
+
+  it('el informe de una corrida dice "$30 fijos" y "La caída del 20.0%", no los valores por defecto', () => {
+    const run = runSingle(data, { ...request, strategies: ['dca'] }, custom, 'fixed');
+    expect(run.fixedCapital).toBe(30);
+    expect(run.stageDrawdownPause).toBe(0.2);
+    const text = renderSingle(run);
+    expect(text).toContain('$30 fijos');
+    expect(text).toContain('La caída del 20.0%');
+    expect(text).not.toContain('$20 fijos');
+    expect(text).not.toContain('30.0%');
+  });
+
+  it('el informe del estudio dice "$30 fijos" y "Señales con $30" y la caída del 20%', () => {
+    const text = renderStudy(runStudy(data, request, custom));
+    expect(text).toContain('$30 fijos');
+    expect(text).toContain('== Señales con $30 (validación) ==');
+    expect(text).toContain('La caída del 20.0%');
+    expect(text).not.toContain('$20 fijos');
+    expect(text).not.toContain('Señales con $20');
+    expect(text).not.toContain('30.0%');
+  });
+});
+
+describe('señales tomadas que no se abrieron', () => {
+  it('el JSON de la corrida publica entriesDropped con el valor de la corrida', () => {
+    const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
+    const withDrops = { ...run, dataNotes: { ...run.dataNotes, entriesDropped: 7 } };
+    expect(runReportJson(withDrops)['entriesDropped']).toBe(7);
+    expect(runReportJson(run)['entriesDropped']).toBe(run.dataNotes.entriesDropped);
+  });
+
+  it('la consola de la validación imprime la línea con el número', () => {
+    const base = runStudy(data, request, defaults);
+    const dca = base.validation.dca;
+    if (dca === undefined) throw new Error('se esperaba la validación de dca');
+    const edited = { ...base, validation: { ...base.validation, dca: { ...dca, base: { ...dca.base, dataNotes: { ...dca.base.dataNotes, entriesDropped: 5 } } } } };
+    expect(renderStudy(edited)).toContain('Señales tomadas que no se abrieron (hueco o fin del período): 5');
+  });
+});
+
+describe('singleJson', () => {
+  it('lleva el mismo encabezado y un solo run', () => {
+    const run = runSingle(data, request, defaults, 'fixed');
+    const json = singleJson(run, metaFor(defaults, 'single'));
+    expect(json['schemaVersion']).toBe(1);
+    expect(json['whatItMeasures']).toBe(WHAT_IT_MEASURES);
+    expect(asRecord(json['assumptions'])['fillRules']).toBe(FILL_RULES);
+    expect(asRecord(json['command'])['mode']).toBe('single');
+    expect(asRecord(json['run'])['capitalMode']).toBe('fixed');
+    expect(json).not.toHaveProperty('split');
+    expect(JSON.parse(JSON.stringify(json))).toEqual(json);
+  });
+});
+
+describe('renderStudy', () => {
+  const text = renderStudy(study);
+
+  it('empieza con la sección "Qué mide y qué no"', () => {
+    expect(text.trimStart().startsWith('== Qué mide y qué no ==')).toBe(true);
+    const first = text.indexOf('== Qué mide y qué no ==');
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('Optimización')).toBeGreaterThan(first);
+    expect(text).toContain('No mide las decisiones del CEO');
+  });
+
+  it('muestra las columnas del contrato en la validación', () => {
+    const header = text.split('\n').find((line) => line.startsWith('Estrategia'));
+    expect(header).toBeDefined();
+    for (const column of ['n', 'Aciertos', 'Ganancia prom.', 'Pérdida prom.', 'Exp. USDT', 'Exp. %', 'Exp. R', 'PF', 'DD', 'Racha', 'Comisiones', 'Funding', 'Exp. USDT x2', 'Veredicto']) {
+      expect(header?.split(/\s{2,}/)).toContain(column);
+    }
+  });
+
+  it('tiene las secciones de optimización, validación, señales y escalera', () => {
+    expect(text).toMatch(/== Optimización \(2024-01-01 a 2024-02-\d\d, \$20 fijos\) ==/);
+    expect(text).toContain('DCA: take profit');
+    expect(text).toContain('Grid: rango en velas de 4h');
+    expect(text).toContain('== Validación');
+    expect(text).toContain('== Señales con $20 (validación) ==');
+    expect(text).toContain('== Escalera');
+    expect(text).toContain('Etapa 1: 2024-01-01 ($20.00)');
+    expect(text).toContain('combinada');
+  });
+
+  it('marca el valor elegido y que quedó por defecto por pocas operaciones', () => {
+    expect(text).toContain('elegido (por defecto, pocas operaciones)');
+    expect(text).toContain('1.5%');
+  });
+
+  it('escribe "sin significancia" cuando hay menos de 30 operaciones', () => {
+    expect(study.validation.dca?.base.metrics.all.n).toBeLessThan(30);
+    expect(text).toContain('sin significancia');
+  });
+
+  it('no escribe "sin significancia" cuando todas las corridas alcanzan el mínimo', () => {
+    const result = runStudy(data, request, lenient);
+    expect(renderStudy(result)).not.toContain('sin significancia');
+  });
+
+  it('el veredicto dice NO con el motivo cuando no aprueba', () => {
+    expect(study.approval.dca?.pass).toBe(false);
+    expect(text).toMatch(/NO \(.*pocas operaciones \(\d+\)/);
+    expect(text).not.toContain('APROBADA');
+  });
+
+  it('el veredicto dice APROBADA cuando cumple las tres condiciones', () => {
+    expect(approvedStudy.approval.dca?.pass).toBe(true);
+    const approved = renderStudy(approvedStudy);
+    expect(approved).toContain('APROBADA');
+    expect(approved).not.toMatch(/NO \(/);
+  });
+
+  it('con una estrategia sola no muestra la fila ni el rótulo de la otra', () => {
+    const only = renderStudy(approvedStudy);
+    expect(only).not.toContain('Grid: rango');
+    expect(only).not.toContain('combinada');
+    expect(only).not.toMatch(/^grid /m);
+  });
+
+  it('no deja valores sin formato (NaN, undefined, Infinity)', () => {
+    for (const out of [text, renderStudy(approvedStudy)]) {
+      expect(out).not.toMatch(/NaN|undefined|Infinity|\[object/);
+    }
+  });
+});
+
+describe('renderSingle', () => {
+  it('empieza con "Qué mide y qué no" y muestra una fila con las columnas de métricas', () => {
+    const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
+    const text = renderSingle(run);
+    expect(text.trimStart().startsWith('== Qué mide y qué no ==')).toBe(true);
+    expect(text).toContain('== Corrida (2024-01-01 a 2024-03-05, $20 fijos) ==');
+    const header = text.split('\n').find((line) => line.startsWith('Estrategia'));
+    expect(header?.split(/\s{2,}/)).toEqual(expect.arrayContaining(['n', 'Aciertos', 'Exp. USDT', 'PF', 'DD', 'Nota']));
+    expect(text).toMatch(/^dca\s/m);
+    expect(text).toContain('== Caída de la etapa ==');
+    expect(text).not.toMatch(/NaN|undefined|Infinity/);
+  });
+
+  it('en modo escalera muestra las etapas', () => {
+    const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'ladder');
+    const text = renderSingle(run);
+    expect(text).toContain('escalera');
+    expect(text).toContain('== Escalera ==');
+    expect(text).toContain('Etapa 1: 2024-01-01 ($20.00)');
+  });
+
+  it('con menos de 30 operaciones dice "sin significancia"', () => {
+    const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
+    expect(run.metrics.all.n).toBeLessThan(30);
+    expect(renderSingle(run)).toContain('sin significancia');
+  });
+});

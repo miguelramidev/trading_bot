@@ -1,0 +1,238 @@
+// Prueba los argumentos de `pnpm backtest` (TB-16, parte 7): `parseBacktestArgs` convierte la línea de comandos en un pedido y rechaza,
+// con un error que lleva el uso, lo que falta, lo inválido y las combinaciones que no van. El reloj entra por parámetro: sin hora real.
+import { describe, expect, it } from 'vitest';
+import { BACKTEST_USAGE, BacktestArgsError, parseBacktestArgs } from './backtest-args.js';
+
+const DEFAULT_SYMBOLS = ['SOLUSDT', 'BTCUSDT'];
+/** 2026-03-10 09:30 UTC: la última vela de 4h cerrada abrió a las 04:00 y cerró a las 08:00. */
+const NOW = Date.UTC(2026, 2, 10, 9, 30);
+const LAST_CLOSED_4H = Date.UTC(2026, 2, 10, 8, 0);
+
+const valid = ['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2025-01-01', '--to', '2025-06-30'];
+const parse = (argv: readonly string[], now = NOW) => parseBacktestArgs(argv, DEFAULT_SYMBOLS, now);
+
+function without(flag: string): string[] {
+  const i = valid.indexOf(flag);
+  return valid.filter((_, index) => index !== i && index !== i + 1);
+}
+
+function messageOf(argv: readonly string[]): string {
+  try {
+    parse(argv);
+  } catch (error) {
+    expect(error).toBeInstanceOf(BacktestArgsError);
+    return (error as Error).message;
+  }
+  throw new Error('se esperaba un error y no hubo');
+}
+
+describe('parseBacktestArgs: pedido válido', () => {
+  it('lee estrategia, par y fechas con el modo estudio por defecto', () => {
+    const request = parse(valid);
+    expect(request).toMatchObject({
+      strategies: ['dca'],
+      symbols: ['SOLUSDT'],
+      mode: 'study',
+      capital: 'fixed',
+      from: Date.UTC(2025, 0, 1),
+    });
+    expect(request.dcaTakeProfitPct).toBeUndefined();
+    expect(request.gridRangeCandles).toBeUndefined();
+  });
+
+  it('hace inclusivo el día de --to: termina a las 00:00 del día siguiente', () => {
+    expect(parse(valid).to).toBe(Date.UTC(2025, 5, 30) + 86_400_000);
+    expect(parse(valid).to).toBe(Date.UTC(2025, 6, 1));
+  });
+
+  it('guarda los argumentos tal como se escribieron para el JSON', () => {
+    expect(parse(valid).command).toEqual({ strategy: 'dca', symbol: 'SOLUSDT', from: '2025-01-01', to: '2025-06-30', mode: 'study' });
+  });
+
+  it('--strategy all pide grid y dca; grid pide solo grid', () => {
+    expect(parse(['--strategy', 'all', ...without('--strategy')]).strategies).toEqual(['grid', 'dca']);
+    expect(parse(['--strategy', 'grid', ...without('--strategy')]).strategies).toEqual(['grid']);
+  });
+
+  it('--symbol all usa los pares por defecto', () => {
+    const request = parse(['--symbol', 'all', ...without('--symbol')]);
+    expect(request.symbols).toEqual(DEFAULT_SYMBOLS);
+  });
+
+  it('--symbol all devuelve una copia: no comparte la lista de pares por defecto', () => {
+    const request = parse(['--symbol', 'all', ...without('--symbol')]);
+    request.symbols.push('XRPUSDT');
+    expect(DEFAULT_SYMBOLS).toEqual(['SOLUSDT', 'BTCUSDT']);
+  });
+
+  it('pasa a mayúsculas el par', () => {
+    expect(parse(['--symbol', 'solusdt', ...without('--symbol')]).symbols).toEqual(['SOLUSDT']);
+  });
+
+  it('en modo single acepta --dca-tp, --grid-range y --capital', () => {
+    const request = parse([...valid, '--mode', 'single', '--dca-tp', '0.02', '--grid-range', '35', '--capital', 'ladder']);
+    expect(request).toMatchObject({ mode: 'single', dcaTakeProfitPct: 0.02, gridRangeCandles: 35, capital: 'ladder' });
+    expect(request.command).toEqual({ strategy: 'dca', symbol: 'SOLUSDT', from: '2025-01-01', to: '2025-06-30', mode: 'single', capital: 'ladder' });
+  });
+
+  it('en modo single sin opciones extra usa capital fijo y deja el TP y el rango sin definir', () => {
+    const request = parse([...valid, '--mode', 'single']);
+    expect(request).toMatchObject({ mode: 'single', capital: 'fixed' });
+    expect(request.dcaTakeProfitPct).toBeUndefined();
+    expect(request.gridRangeCandles).toBeUndefined();
+  });
+
+  it('acepta los límites del rango del Grid (30 y 50) y del TP', () => {
+    expect(parse([...valid, '--mode', 'single', '--grid-range', '30']).gridRangeCandles).toBe(30);
+    expect(parse([...valid, '--mode', 'single', '--grid-range', '50']).gridRangeCandles).toBe(50);
+  });
+});
+
+describe('parseBacktestArgs: --to recortado a la última vela de 4h cerrada', () => {
+  it('recorta --to si el día pedido incluye velas que todavía no cerraron', () => {
+    // Pedir hasta hoy (10 de marzo): el fin exclusivo sería el 11 a las 00:00, pero la última vela cerrada terminó a las 08:00.
+    const request = parse(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2026-01-01', '--to', '2026-03-10']);
+    expect(request.to).toBe(LAST_CLOSED_4H);
+  });
+
+  it('recorta si --to está en el futuro', () => {
+    const request = parse(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2026-01-01', '--to', '2027-01-01']);
+    expect(request.to).toBe(LAST_CLOSED_4H);
+  });
+
+  it('no recorta si el día pedido ya terminó', () => {
+    const request = parse(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2026-01-01', '--to', '2026-03-09']);
+    expect(request.to).toBe(Date.UTC(2026, 2, 10));
+  });
+
+  it('con el reloj justo en el cierre de una vela de 4h, esa vela cuenta como cerrada', () => {
+    const request = parse(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2026-01-01', '--to', '2026-03-10'], Date.UTC(2026, 2, 10, 12, 0));
+    expect(request.to).toBe(Date.UTC(2026, 2, 10, 12, 0));
+  });
+
+  it('un segundo antes del cierre, la vela todavía no cuenta', () => {
+    const request = parse(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2026-01-01', '--to', '2026-03-10'], Date.UTC(2026, 2, 10, 11, 59, 59));
+    expect(request.to).toBe(Date.UTC(2026, 2, 10, 8, 0));
+  });
+
+  it('da error si --from es posterior a la última vela cerrada', () => {
+    const message = messageOf(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2026-03-11', '--to', '2026-03-12']);
+    expect(message).toContain('--from');
+  });
+});
+
+describe('parseBacktestArgs: errores', () => {
+  it.each(['--strategy', '--symbol', '--from', '--to'])('avisa qué falta cuando no viene %s', (flag) => {
+    const message = messageOf(without(flag));
+    expect(message).toContain(`Falta ${flag}`);
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('sin ningún argumento falla por la primera obligatoria', () => {
+    expect(messageOf([])).toContain('Falta --strategy');
+  });
+
+  it('rechaza una estrategia desconocida', () => {
+    const message = messageOf(['--strategy', 'scalp', ...without('--strategy')]);
+    expect(message).toContain('--strategy');
+    expect(message).toContain('scalp');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('rechaza una estrategia vacía y una con otras mayúsculas', () => {
+    expect(() => parse(['--strategy', '', ...without('--strategy')])).toThrow(BacktestArgsError);
+    expect(() => parse(['--strategy', 'DCA', ...without('--strategy')])).toThrow(BacktestArgsError);
+  });
+
+  it.each(['SOL', 'BTCUSD', 'SOL-USDT', 'USDT', '', 'SOL USDT', 'SOLUSDT; rm -rf /', '../SOLUSDT'])('rechaza el par inválido "%s"', (symbol) => {
+    const message = messageOf(['--symbol', symbol, ...without('--symbol')]);
+    expect(message).toContain('--symbol');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it.each(['2026-02-30', '2025-13-01', '2025-00-10', '2025-1-1', '01/02/2025', '2025-01-01T00:00:00Z', 'ayer', '', '20250101'])(
+    'rechaza la fecha inválida "%s" en --from y en --to',
+    (date) => {
+      expect(messageOf(['--from', date, ...without('--from')])).toContain('--from');
+      expect(messageOf(['--to', date, ...without('--to')])).toContain('--to');
+    },
+  );
+
+  it('rechaza el 29 de febrero de un año que no es bisiesto y acepta el de uno bisiesto', () => {
+    expect(() => parse(['--from', '2025-02-29', ...without('--from')])).toThrow(BacktestArgsError);
+    expect(parse(['--from', '2024-02-29', ...without('--from')]).from).toBe(Date.UTC(2024, 1, 29));
+  });
+
+  it('rechaza un modo desconocido', () => {
+    const message = messageOf([...valid, '--mode', 'full']);
+    expect(message).toContain('--mode');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it.each([
+    ['--dca-tp', '0.02'],
+    ['--grid-range', '40'],
+    ['--capital', 'ladder'],
+    ['--capital', 'fixed'],
+  ])('en modo estudio, %s %s da error y muestra el uso', (flag, value) => {
+    const message = messageOf([...valid, flag, value]);
+    expect(message).toContain(flag);
+    expect(message).toContain('single');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('en modo estudio explícito también da error, y nombra todas las opciones sobrantes', () => {
+    const message = messageOf([...valid, '--mode', 'study', '--dca-tp', '0.02', '--grid-range', '40']);
+    expect(message).toContain('--dca-tp');
+    expect(message).toContain('--grid-range');
+  });
+
+  it.each(['0', '-0.01', '0.5', 'abc', '', 'NaN', 'Infinity', '1e999'])('rechaza --dca-tp inválido "%s"', (value) => {
+    const message = messageOf([...valid, '--mode', 'single', '--dca-tp', value]);
+    expect(message).toContain('--dca-tp');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it.each(['29', '51', '40.5', '0', '-30', 'abc', '', 'NaN'])('rechaza --grid-range fuera de rango o no entero "%s"', (value) => {
+    const message = messageOf([...valid, '--mode', 'single', '--grid-range', value]);
+    expect(message).toContain('--grid-range');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('rechaza un --capital desconocido', () => {
+    const message = messageOf([...valid, '--mode', 'single', '--capital', 'infinite']);
+    expect(message).toContain('--capital');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('rechaza from igual o posterior a to', () => {
+    const message = messageOf(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2025-06-30', '--to', '2025-06-29']);
+    expect(message).toContain('--from');
+  });
+
+  it('acepta from igual a to (un solo día inclusivo)', () => {
+    const request = parse(['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2025-06-30', '--to', '2025-06-30']);
+    expect(request.to - request.from).toBe(86_400_000);
+  });
+
+  it('rechaza una opción desconocida con el uso', () => {
+    const message = messageOf([...valid, '--leverage', '10']);
+    expect(message).toContain('--leverage');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('rechaza argumentos sueltos sin opción', () => {
+    expect(() => parse([...valid, 'extra'])).toThrow(BacktestArgsError);
+  });
+
+  it('rechaza una opción sin valor', () => {
+    expect(() => parse(['--strategy'])).toThrow(BacktestArgsError);
+    expect(() => parse([...valid, '--mode'])).toThrow(BacktestArgsError);
+  });
+
+  it('el uso nombra todas las opciones', () => {
+    for (const flag of ['--strategy', '--symbol', '--from', '--to', '--mode', '--dca-tp', '--grid-range', '--capital']) {
+      expect(BACKTEST_USAGE).toContain(flag);
+    }
+  });
+});

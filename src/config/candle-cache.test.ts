@@ -4,14 +4,36 @@ import { defaultCandleCacheConfig, parseCandleCacheConfig } from './candle-cache
 
 describe('parseCandleCacheConfig', () => {
   it('sin argumentos devuelve los valores por defecto', () => {
-    const expected = { dbPath: 'data/candles/candles.db', earliestFrom: '2019-09-01', pageSize: 1000 };
+    const expected = {
+      dbPath: 'data/candles/candles.db',
+      earliestFrom: '2019-09-01',
+      pageSize: 1000,
+      fundingPageSize: 1000,
+      maxFundingGapMs: 32_400_000,
+    };
     expect(parseCandleCacheConfig()).toEqual(expected);
     expect(defaultCandleCacheConfig).toEqual(expected);
   });
 
   it('completa lo que falta y respeta lo que se da', () => {
-    expect(parseCandleCacheConfig({ pageSize: 500 })).toEqual({ dbPath: 'data/candles/candles.db', earliestFrom: '2019-09-01', pageSize: 500 });
-    expect(parseCandleCacheConfig({ dbPath: '/tmp/x.db' })).toEqual({ dbPath: '/tmp/x.db', earliestFrom: '2019-09-01', pageSize: 1000 });
+    const base = { dbPath: 'data/candles/candles.db', earliestFrom: '2019-09-01', pageSize: 1000, fundingPageSize: 1000, maxFundingGapMs: 32_400_000 };
+    expect(parseCandleCacheConfig({ pageSize: 500 })).toEqual({ ...base, pageSize: 500 });
+    expect(parseCandleCacheConfig({ dbPath: '/tmp/x.db' })).toEqual({ ...base, dbPath: '/tmp/x.db' });
+  });
+
+  it('acepta fundingPageSize 1 y 1000 y rechaza lo que pasa de 1000 o no es entero positivo', () => {
+    expect(parseCandleCacheConfig({ fundingPageSize: 1 }).fundingPageSize).toBe(1);
+    expect(parseCandleCacheConfig({ fundingPageSize: 1000 }).fundingPageSize).toBe(1000);
+    for (const value of [1001, 1500, 0, -1, 1.5, Number.NaN, '1000', null]) {
+      expect(() => parseCandleCacheConfig({ fundingPageSize: value })).toThrow(/fundingPageSize/);
+    }
+  });
+
+  it('rechaza un maxFundingGapMs no positivo o no entero', () => {
+    expect(parseCandleCacheConfig({ maxFundingGapMs: 1 }).maxFundingGapMs).toBe(1);
+    for (const value of [0, -5, 1.5, '9h', null]) {
+      expect(() => parseCandleCacheConfig({ maxFundingGapMs: value })).toThrow(/maxFundingGapMs/);
+    }
   });
 
   it('respeta un earliestFrom propio', () => {

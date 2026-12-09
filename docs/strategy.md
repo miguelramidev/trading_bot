@@ -99,4 +99,11 @@ En el backtest de 1–2 años (TB-16), con comisiones, funding y slippage:
 - Al menos 100 operaciones.
 - Drawdown máximo < 30%.
 
+El backtest vive en `src/backtest/` y se corre con `pnpm backtest` (guía en `docs/backtest.md`). Simula las dos estrategias con las mismas funciones que el bot y con reglas de llenado pesimistas:
+
+- Lo decidido al cierre de una vela se ejecuta en la apertura de la siguiente, con deslizamiento y comisión.
+- Una orden límite se llena solo si el precio la atraviesa; tocar el nivel no alcanza.
+- Si el stop y el take profit caen en la misma vela, gana el stop.
+- En el Grid, una vela hace como mucho un ciclo por intervalo y se toma el peor de los dos recorridos posibles.
+
 Después, 4 semanas en papel (TB-17) con expectativa positiva y no peor que la mitad de la del backtest. Si una estrategia no pasa, no se usa con dinero real.

@@ -612,6 +612,115 @@ describe('getFunding: bordes', () => {
   });
 });
 
+describe('getFundingRateHistory', () => {
+  const OPTS = { startTime: 1_700_000_000_000, endTime: 1_700_200_000_000, limit: 1000 };
+  const raw = (over: Record<string, unknown> = {}) => ({
+    symbol: 'SOLUSDT',
+    fundingTime: 1_700_028_800_000,
+    fundingRate: '-0.00005230',
+    markPrice: '62.15000000',
+    ...over,
+  });
+  const clientOf = (data: unknown) => ({ getFundingRateHistory: vi.fn(() => Promise.resolve(res(data))) });
+
+  it('convierte el texto a números, conserva la tasa negativa y el orden de Binance', async () => {
+    const { rest } = setup(clientOf(fixture('fundingRate-SOLUSDT.json')));
+    const rows = await rest.getFundingRateHistory('SOLUSDT', OPTS);
+    expect(rows).toHaveLength(5);
+    expect(rows[1]).toEqual({ symbol: 'SOLUSDT', fundingTime: 1_700_028_800_000, fundingRate: -0.0000523, markPrice: 62.15 });
+    expect(rows[3]?.fundingRate).toBe(0.000234);
+    expect(rows.map((r) => r.fundingTime)).toEqual([1_700_000_000_000, 1_700_028_800_000, 1_700_057_600_000, 1_700_086_400_000, 1_700_115_200_000]);
+  });
+
+  it('un markPrice vacío es null, nunca 0', async () => {
+    const { rest } = setup(clientOf(fixture('fundingRate-SOLUSDT.json')));
+    const rows = await rest.getFundingRateHistory('SOLUSDT', OPTS);
+    expect(rows[0]?.markPrice).toBeNull();
+    expect(rows[0]?.fundingRate).toBe(0.0001);
+  });
+
+  it('con una lista vacía devuelve una lista vacía', async () => {
+    const { rest } = setup(clientOf([]));
+    expect(await rest.getFundingRateHistory('SOLUSDT', OPTS)).toEqual([]);
+  });
+
+  it('le pasa al SDK exactamente symbol, startTime, endTime y limit, y reserva peso 1', async () => {
+    const client = clientOf([raw()]);
+    const { rest, mocks } = setup(client);
+    await rest.getFundingRateHistory('SOLUSDT', { startTime: 10, endTime: 20, limit: 500 });
+    expect(client.getFundingRateHistory).toHaveBeenCalledTimes(1);
+    expect(client.getFundingRateHistory).toHaveBeenCalledWith({ symbol: 'SOLUSDT', startTime: 10, endTime: 20, limit: 500 });
+    expect(mocks.acquire).toHaveBeenCalledWith(1);
+  });
+
+  it.each([
+    ['un objeto en vez de lista', { symbol: 'SOLUSDT' }],
+    ['null', null],
+    ['texto', 'hola'],
+  ])('rechaza una respuesta que es %s', async (_name, data) => {
+    const client = clientOf(data);
+    const { rest, sleep } = setup(client);
+    await expect(rest.getFundingRateHistory('SOLUSDT', OPTS)).rejects.toThrow();
+    expect(client.getFundingRateHistory).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['fundingTime como texto', { fundingTime: '1700000000000' }],
+    ['fundingTime ausente', { fundingTime: undefined }],
+    ['fundingRate no numérico', { fundingRate: 'abc' }],
+    ['fundingRate vacío', { fundingRate: '' }],
+    ['fundingRate como número', { fundingRate: 0.0001 }],
+    ['markPrice no numérico', { markPrice: 'N/A' }],
+    ['markPrice ausente', { markPrice: undefined }],
+    ['markPrice null', { markPrice: null }],
+    ['symbol ausente', { symbol: undefined }],
+  ])('rechaza una fila con %s sin reintentar', async (_name, over) => {
+    const client = clientOf([raw(), raw(over)]);
+    const { rest, sleep } = setup(client);
+    await expect(rest.getFundingRateHistory('SOLUSDT', OPTS)).rejects.toThrow();
+    expect(client.getFundingRateHistory).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ServerError', new ServerError('x', 503)],
+    ['NetworkError', new NetworkError('x')],
+  ])('con %s reintenta hasta restMaxRetries y falla nombrando el endpoint', async (_name, error) => {
+    const getFundingRateHistory = vi.fn<BinanceReadClient['getFundingRateHistory']>().mockRejectedValue(error);
+    const { rest, sleep } = setup({ getFundingRateHistory });
+    const failure = await rest.getFundingRateHistory('SOLUSDT', OPTS).catch((e: unknown) => e);
+    expect((failure as Error).message).toMatch(/^Binance fundingRate SOLUSDT falló: /);
+    expect((failure as Error).cause).toBe(error);
+    expect(getFundingRateHistory).toHaveBeenCalledTimes(3); // 1 + restMaxRetries (2)
+    expect(sleep).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'fundingRate SOLUSDT', attempt: 1 }), 'rest_retry');
+  });
+
+  it('un 400 falla en un solo intento, sin esperar', async () => {
+    const getFundingRateHistory = vi.fn<BinanceReadClient['getFundingRateHistory']>().mockRejectedValue(new BadRequestError('x'));
+    const { rest, sleep } = setup({ getFundingRateHistory });
+    await expect(rest.getFundingRateHistory('SOLUSDT', OPTS)).rejects.toThrow(/Binance fundingRate SOLUSDT falló/);
+    expect(getFundingRateHistory).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [429, new TooManyRequestsError('x')],
+    [418, new RateLimitBanError('x')],
+  ])('un %i avisa a la puerta y reintenta, y devuelve las filas', async (status, error) => {
+    const getFundingRateHistory = vi
+      .fn<BinanceReadClient['getFundingRateHistory']>()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue(res([raw()]));
+    const { rest, mocks } = setup({ getFundingRateHistory });
+    const rows = await rest.getFundingRateHistory('SOLUSDT', OPTS);
+    expect(rows).toHaveLength(1);
+    expect(getFundingRateHistory).toHaveBeenCalledTimes(2);
+    expect(mocks.ban).toHaveBeenCalledWith(status, undefined);
+  });
+});
+
 describe('peso usado que se le informa a la puerta', () => {
   const okTime = (response: ReturnType<typeof res>) => ({ checkServerTime: () => Promise.resolve(response) });
   const data = { serverTime: 1 };

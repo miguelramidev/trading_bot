@@ -78,3 +78,5 @@ Se calculan igual para backtest, papel y real, por estrategia y por par:
 - **Expectativa** por operación (en USDT y en % del capital).
 - Profit factor, drawdown máximo y racha de pérdidas más larga.
 - Señales tomadas frente a todas las señales: muestra si las decisiones del CEO suman o restan.
+
+Las funciones viven en `src/metrics/` (`computeMetrics`, `groupMetrics`, `countSignals`): son puras y las mismas para backtest, papel y real. Cada operación (`ClosedTrade`) marca con `taken` si la señal fue tomada: en el backtest todas lo son; en papel y real, solo las que eligió el CEO, y `selectTrades(trades, 'all' | 'taken')` arma los dos conjuntos para compararlos. El backtest las usa desde TB-16 (ver `docs/backtest.md`).

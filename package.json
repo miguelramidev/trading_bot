@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit --incremental",
     "lint": "eslint .",
     "candles:sync": "tsx src/commands/candles-sync.ts",
+    "backtest": "tsx src/commands/backtest.ts",
+    "funding:sync": "tsx src/commands/funding-sync.ts",
     "db:generate": "drizzle-kit generate",
     "dev:main": "tsx src/db/main-guard.ts && tsx --env-file=.env.main src/index.ts",
     "db:migrate": "node --env-file-if-exists=.env ./node_modules/drizzle-kit/bin.cjs migrate",
