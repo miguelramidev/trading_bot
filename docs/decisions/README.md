@@ -2,6 +2,7 @@
 
 Una línea por nota, la más nueva arriba. La oficina lee este índice al empezar y abre solo las notas que vienen al caso.
 
+- 2026-12-09 · TB-8 · [Grid: inversión calculada para que Binance nunca arme más que el plan](2026-12-09-tb-8-grid-inversion-calculada-para-que-binance-nunca-ar.md)
 - 2026-12-09 · TB-6 · [Caché de velas en SQLite con better-sqlite3](2026-12-09-tb-6-cache-de-velas-en-sqlite-con-better-sqlite3.md)
 - 2026-12-09 · TB-5 · [Títulos de PR en español](2026-12-09-tb-5-titulos-de-pr-en-espanol.md)
 - 2026-12-09 · TB-5 · [Binance: bans, reloj y cortes cortos](2026-12-09-tb-5-binance-bans-reloj-y-cortes-cortos.md)
