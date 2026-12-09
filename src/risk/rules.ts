@@ -38,7 +38,7 @@ export interface ClosedResult {
 
 /** Estado de la cuenta que miran las reglas. Montos en USDT. */
 export interface RiskState {
-  /** Bots abiertos ahora. */
+  /** Operaciones abiertas ahora, de cualquier tipo: un bot de Binance o una operación directa a mano. */
   openBots: number;
   /** Operaciones cerradas recientes (cualquier orden). Se cuentan solo las del día UTC de `now`. */
   closedResults: readonly ClosedResult[];
@@ -190,14 +190,10 @@ function checkDailyLosses(state: RiskState, config: RiskConfig): RiskDecision | 
 }
 
 function checkOpenBots(state: RiskState, config: RiskConfig): RiskDecision | null {
-  const allowed =
-    state.currentCapital < config.openBotsCapitalThreshold
-      ? config.maxOpenBotsBelowThreshold
-      : config.maxOpenBotsAboveThreshold;
-  if (state.openBots < allowed) return null;
+  if (state.openBots < config.maxOpenPositions) return null;
   return reject(
     'max_open_bots',
-    `Ya hay ${state.openBots} bot(s) abierto(s) y con ${state.currentCapital} USDT de capital el máximo es ${allowed}.`,
+    `Ya hay ${state.openBots} operación(es) abierta(s) y el máximo es ${config.maxOpenPositions}, con cualquier capital.`,
   );
 }
 

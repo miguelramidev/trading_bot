@@ -57,14 +57,14 @@ Códigos de salida: **0** si terminó (aunque una estrategia no se apruebe); **1
 
 ## 3. El estudio
 
-1. **Corte 70/30.** `corte = from + 70% de (to − from)`, redondeado hacia abajo a las 00:00 UTC. Optimización: el 70% más viejo. Validación: el 30% más nuevo. La validación arranca con la cuenta nueva ($20, sin estado de riesgo) y usa las velas anteriores como historia.
+1. **Corte 70/30.** `corte = from + 70% de (to − from)`, redondeado hacia abajo a las 00:00 UTC. Optimización: el 70% más viejo. Validación: el 30% más nuevo. La validación arranca con la cuenta nueva ($50, sin estado de riesgo) y usa las velas anteriores como historia.
 2. **Optimización** (corrida fija, solo el tramo de optimización, cada estrategia sola). Se prueban dos parámetros, uno por estrategia:
    - DCA, `takeProfitPct`: 1%, 1,5%, 2% y 3% (`dcaTakeProfitCandidates`).
    - Grid, `rangeCandles`: 30, 40 y 50 (`gridRangeCandidates`).
 3. **Elección por meseta.** El puntaje de cada valor es el promedio de la expectativa por operación (USDT) del valor y de sus vecinos en la lista. Se elige el mayor puntaje entre los valores con **30 operaciones o más**. Si empatan, gana el valor por defecto de la config. Si ningún valor llega a 30, no se elige por meseta: queda el valor por defecto y se marca `lowSample`.
 4. **Validación**, una sola vez y con los valores elegidos, con costos normales y con **costos ×2** (comisiones y deslizamiento multiplicados por `stressCostMultiplier`; los planes se arman con los costos normales, así que son las mismas señales con una ejecución más cara). Con `--strategy all` se suma una corrida **combinada** (las dos estrategias comparten la cuenta).
-5. **Corrida fija, sin pausa.** Las corridas del estudio usan $20 constantes: `stage_drawdown` no se puede disparar. El informe dice en qué fecha se habría pausado el bot (`stageDrawdownWouldPauseAt` en el JSON; "Caída de la etapa" en la consola).
-6. **Escalera**, sobre **todo el período** y con los valores elegidos. Es informativa: no decide la aprobación. El plan de cada señal se arma con el capital realizado actual. Etapa 1: $20 hasta llegar a $25. Etapa 2: lo que haya más un depósito de $15, hasta $50. Termina con `goal_reached` (llegó a $50), `paused` (`risk/` devolvió `stage_drawdown`: no se toman más señales y la corrida termina cuando cierra lo abierto) o `end_of_data`.
+5. **Corrida fija, sin pausa.** Las corridas del estudio usan $50 constantes: `stage_drawdown` no se puede disparar. El informe dice en qué fecha se habría pausado el bot (`stageDrawdownWouldPauseAt` en el JSON; "Caída de la etapa" en la consola).
+6. **Escalera**, sobre **todo el período** y con los valores elegidos. Es informativa: no decide la aprobación. El plan de cada señal se arma con el capital realizado actual. Etapa 1: $50 hasta llegar a $75. Etapa 2: el capital realizado al cruzar la meta (sin depósito), hasta $100. La pausa por `stage_drawdown` salta con una caída del 30% desde el inicio de la etapa (en la etapa 1, a $35). Termina con `goal_reached` (llegó a $100), `paused` (`risk/` devolvió `stage_drawdown`: no se toman más señales y la corrida termina cuando cierra lo abierto) o `end_of_data`.
 7. **Veredicto**, por estrategia: **APROBADA** si cumple las tres condiciones; si no, `NO (...)` con la que falla:
 
    | Condición | Cómo se mide |
@@ -116,7 +116,7 @@ Columnas de la validación:
 | `Veredicto` | `APROBADA` o `NO (...)` |
 | `Nota` | `sin significancia` si n es menor que 30 |
 
-La sección de señales cuenta cada evaluación con setup: emitidas, tomadas, huecos saltados y rechazos por código (`grid:...`, `dca:...`, `risk:...`). Un mismo retroceso del DCA que se cumple dos horas seguidas suma dos veces. También dice cuántos planes salieron con el mínimo de grillas o de órdenes DCA con $20, y cuántas señales tomadas no se abrieron (`entriesDropped`: la base quedó en cantidad 0, faltaba la vela por un hueco o terminó el período).
+La sección de señales cuenta cada evaluación con setup: emitidas, tomadas, huecos saltados y rechazos por código (`grid:...`, `dca:...`, `risk:...`). Un mismo retroceso del DCA que se cumple dos horas seguidas suma dos veces. También dice cuántos planes salieron con el mínimo de grillas o de órdenes DCA con $50, y cuántas señales tomadas no se abrieron (`entriesDropped`: la base quedó en cantidad 0, faltaba la vela por un hueco o terminó el período).
 
 ### JSON
 

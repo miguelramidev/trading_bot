@@ -43,12 +43,11 @@ export const riskConfigSchema = z.strictObject({
    * ya achican su plan a ese tope. Tope duro: 0.05.
    */
   maxWorstCaseLossPct: z.number().positive().max(0.05).default(0.05),
-  /** Bots abiertos permitidos a la vez mientras el capital sea menor que `openBotsCapitalThreshold`. */
-  maxOpenBotsBelowThreshold: z.number().int().min(1).default(1),
-  /** Bots abiertos permitidos a la vez cuando el capital llega a `openBotsCapitalThreshold` o lo supera. */
-  maxOpenBotsAboveThreshold: z.number().int().min(1).default(2),
-  /** Capital (USDT) desde el que se permiten `maxOpenBotsAboveThreshold` bots. */
-  openBotsCapitalThreshold: z.number().positive().default(50),
+  /**
+   * Operaciones abiertas permitidas a la vez, con cualquier capital (TB-27): cuenta un bot de Binance o una
+   * operación directa a mano. Tope duro: 1; no se puede subir.
+   */
+  maxOpenPositions: z.number().int().min(1).max(1).default(1),
   /** Pérdidas seguidas en el día UTC a partir de las cuales no salen más señales hasta el día UTC siguiente. */
   maxConsecutiveLossesPerDay: z.number().int().min(1).default(2),
   /**

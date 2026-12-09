@@ -4,13 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { backtestConfigSchema, defaultBacktestConfig, parseBacktestConfig } from './backtest.js';
 
 describe('defaultBacktestConfig', () => {
-  it('trae los valores del diseño: $20, escalera 25/50 con $15 de depósito y corte 70/30', () => {
+  it('trae los valores del diseño: $50, escalera 75/100 sin depósitos y corte 70/30', () => {
     expect(defaultBacktestConfig).toEqual({
       optimizationFraction: 0.7,
       dcaTakeProfitCandidates: [0.01, 0.015, 0.02, 0.03],
       gridRangeCandidates: [30, 40, 50],
-      fixedCapital: 20,
-      ladderStages: [{ target: 25 }, { deposit: 15, target: 50 }],
+      fixedCapital: 50,
+      ladderStages: [{ target: 75 }, { target: 100 }],
       stressCostMultiplier: 2,
       minTradesForSignificance: 30,
       minTradesForApproval: 100,
@@ -47,6 +47,12 @@ describe('parseBacktestConfig', () => {
 
   it('acepta una primera meta apenas por encima del capital fijo', () => {
     expect(parseBacktestConfig({ fixedCapital: 20, ladderStages: [{ target: 20.01 }] }).ladderStages).toEqual([{ target: 20.01 }]);
+  });
+
+  it('con el capital fijo por defecto ($50), una escalera cuya primera meta no supera $50 se rechaza', () => {
+    expect(() => parseBacktestConfig({ ladderStages: [{ target: 50 }] })).toThrow(/fixedCapital/);
+    expect(() => parseBacktestConfig({ ladderStages: [{ target: 40 }, { target: 100 }] })).toThrow(/fixedCapital/);
+    expect(parseBacktestConfig({ ladderStages: [{ target: 50.01 }] }).ladderStages).toEqual([{ target: 50.01 }]);
   });
 
   it('rechaza una escalera vacía', () => {

@@ -150,7 +150,7 @@ describe('runReportJson', () => {
     const ladder = runReportJson(runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'ladder'));
     const stages = ladder['stages'] as Record<string, unknown>[];
     expect(stages.length).toBeGreaterThan(0);
-    expect(stages[0]).toMatchObject({ stage: 1, startCapital: 20 });
+    expect(stages[0]).toMatchObject({ stage: 1, startCapital: 50 });
     expect(String(stages[0]?.['start'])).toMatch(ISO_MS);
   });
 
@@ -245,13 +245,13 @@ describe('renderStudy', () => {
   });
 
   it('tiene las secciones de optimización, validación, señales y escalera', () => {
-    expect(text).toMatch(/== Optimización \(2024-01-01 a 2024-02-\d\d, \$20 fijos\) ==/);
+    expect(text).toMatch(/== Optimización \(2024-01-01 a 2024-02-\d\d, \$50 fijos\) ==/);
     expect(text).toContain('DCA: take profit');
     expect(text).toContain('Grid: rango en velas de 4h');
     expect(text).toContain('== Validación');
-    expect(text).toContain('== Señales con $20 (validación) ==');
+    expect(text).toContain('== Señales con $50 (validación) ==');
     expect(text).toContain('== Escalera');
-    expect(text).toContain('Etapa 1: 2024-01-01 ($20.00)');
+    expect(text).toContain('Etapa 1: 2024-01-01 ($50.00)');
     expect(text).toContain('combinada');
   });
 
@@ -302,7 +302,7 @@ describe('renderSingle', () => {
     const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
     const text = renderSingle(run);
     expect(text.trimStart().startsWith('== Qué mide y qué no ==')).toBe(true);
-    expect(text).toContain('== Corrida (2024-01-01 a 2024-03-05, $20 fijos) ==');
+    expect(text).toContain('== Corrida (2024-01-01 a 2024-03-05, $50 fijos) ==');
     const header = text.split('\n').find((line) => line.startsWith('Estrategia'));
     expect(header?.split(/\s{2,}/)).toEqual(expect.arrayContaining(['n', 'Aciertos', 'Exp. USDT', 'PF', 'DD', 'Nota']));
     expect(text).toMatch(/^dca\s/m);
@@ -315,7 +315,7 @@ describe('renderSingle', () => {
     const text = renderSingle(run);
     expect(text).toContain('escalera');
     expect(text).toContain('== Escalera ==');
-    expect(text).toContain('Etapa 1: 2024-01-01 ($20.00)');
+    expect(text).toContain('Etapa 1: 2024-01-01 ($50.00)');
   });
 
   it('con menos de 30 operaciones dice "sin significancia"', () => {

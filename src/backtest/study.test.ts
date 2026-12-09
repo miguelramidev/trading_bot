@@ -196,7 +196,7 @@ describe('runSingle', () => {
     const run = runSingle(scenario.data, requestFor(scenario.days, ['dca']), baseConfigs, 'ladder');
     expect(run.capitalMode).toBe('ladder');
     expect(run.ladderStages).not.toBeNull();
-    expect(run.ladderStages?.[0]).toMatchObject({ stage: 1, startCapital: 20 });
+    expect(run.ladderStages?.[0]).toMatchObject({ stage: 1, startCapital: 50 });
   });
 
   it('da el mismo resultado dos veces', () => {

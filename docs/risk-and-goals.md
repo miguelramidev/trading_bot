@@ -1,18 +1,19 @@
 # Riesgo y escalera de metas
 
-## Escalera de metas (TB-1)
+## Escalera de metas (TB-27)
 
-El capital avanza por metas cortas. Cada una pide un +25%.
+El capital arranca en $50 y avanza por metas de +$25 por etapa ($50 → $75 es +50%; $75 → $100, +33%), sin depósitos nuevos hasta llegar a $100. La etapa 2 arranca con el capital realizado al cruzar la meta. Reemplaza la escalera $20 → $25 → $50 (TB-1, descartada). Los valores por defecto viven en `src/config/backtest.ts` (`fixedCapital` 50 y `ladderStages`).
 
 | Etapa | Capital | Meta |
 | --- | --- | --- |
-| 1 | $20 | $25 |
-| 2 | $25 + $15 depositados = $40 | $50 |
-| 3 | Por definir según resultados | — |
+| 1 | $50 | $75 |
+| 2 | $75 | $100 |
+| 3 | Se redefine al llegar a $100 | — |
 
 - Se sube de etapa solo si la meta se alcanzó **respetando el plan** (sin saltarse stops ni subir el apalancamiento).
-- El depósito de $15 se hace solo si la etapa 1 fue exitosa.
-- Si el capital cae un 30% desde el inicio de la etapa: **pausa**, revisión en la bitácora (TB-19) y vuelta a papel.
+- No hay depósitos nuevos: cada etapa arranca con el capital realizado.
+- Una sola operación abierta con cualquier capital (ver `max_open_bots`).
+- Si el capital cae un 30% desde el inicio de la etapa (a $35 en la primera): **pausa**, revisión en la bitácora (TB-19) y vuelta a papel.
 
 El bot conoce la etapa actual (tabla `account_snapshots`) y calcula los tamaños con el capital de esa etapa.
 
@@ -27,7 +28,7 @@ Toda señal pasa por `evaluateSignal` (`src/risk/rules.ts`) antes de salir. Es u
 | `paused` | El flag `paused` está activo. Solo el CEO lo vuelve a `false`; ninguna regla lo levanta. | |
 | `stage_drawdown` | El capital cayó 30% o más desde el inicio de la etapa: pausa total (revisión en la bitácora y vuelta a papel). La decisión trae `pause: true`: quien llama (TB-14, `tracking/`) tiene que guardar `paused = true`, porque la función es pura y no recuerda nada; si el capital se recupera, la pausa sigue hasta que el CEO pone el flag en `false`. | `stageDrawdownPause` 0,3 (tope duro: no sube) |
 | `daily_losses` | Hubo 2 pérdidas seguidas en el día UTC de `now` (los resultados posteriores a `now` se ignoran): no hay más señales hasta el día UTC siguiente. Una ganancia en el medio corta la racha. | `maxConsecutiveLossesPerDay` 2 |
-| `max_open_bots` | Ya hay el máximo de bots abiertos: 1 mientras el capital sea menor a $50, 2 desde $50. | `maxOpenBotsBelowThreshold` 1, `maxOpenBotsAboveThreshold` 2, `openBotsCapitalThreshold` 50 |
+| `max_open_bots` | Ya hay una operación abierta, con cualquier capital: cuenta un bot de Binance o una operación directa a mano (`openBots` del estado, que también incluye las entradas programadas en el backtest). El código y el campo conservan el nombre histórico. | `maxOpenPositions` 1 (tope duro: no sube) |
 
 **Señal**
 
@@ -68,7 +69,7 @@ Los parámetros viven en `src/config/risk.ts` y el cálculo en `src/risk/positio
 
 Ejemplo: capital $20, riesgo 2% ($0,40) y stop al 1% (entrada 100, stop 99, largo). La cantidad es 0,363 (unos $36,3 de posición) y el apalancamiento, 2x.
 
-`riskPerTrade` (hasta 5%), `maxLeverage` (hasta 5x), `minLiqToStopRatio` (desde 2), `maxWorstCaseLossPct` (hasta 5%), `minRewardRisk` (desde 1) y `stageDrawdownPause` (hasta 30%) son topes duros: la configuración no acepta valores que se salteen estas reglas.
+`riskPerTrade` (hasta 5%), `maxLeverage` (hasta 5x), `maxOpenPositions` (hasta 1), `minLiqToStopRatio` (desde 2), `maxWorstCaseLossPct` (hasta 5%), `minRewardRisk` (desde 1) y `stageDrawdownPause` (hasta 30%) son topes duros: la configuración no acepta valores que se salteen estas reglas.
 
 ## Métricas (TB-15)
 

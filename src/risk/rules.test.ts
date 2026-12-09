@@ -225,43 +225,24 @@ describe('evaluateSignal: daily_losses', () => {
   });
 });
 
-describe('evaluateSignal: max_open_bots', () => {
-  it('con capital 49,99 y 1 bot abierto rechaza', () => {
-    expectRejected(
-      evaluateSignal(single({ capital: 49.99 }), state({ openBots: 1, stageStartCapital: 49.99, currentCapital: 49.99 })),
-      'max_open_bots',
-    );
+describe('evaluateSignal: max_open_bots (una sola operación abierta, TB-27)', () => {
+  it.each([
+    ['menor que $50', 49.99],
+    ['$50', 50],
+    ['mayor que $50', 5000],
+  ])('con capital %s: 0 abiertas pasa, 1 rechaza y 2 rechazan', (_nombre, capital) => {
+    const base = { stageStartCapital: capital, currentCapital: capital };
+    const signal = single({ capital });
+    expect(evaluateSignal(signal, state({ ...base, openBots: 0 })).ok).toBe(true);
+    expectRejected(evaluateSignal(signal, state({ ...base, openBots: 1 })), 'max_open_bots');
+    expectRejected(evaluateSignal(signal, state({ ...base, openBots: 2 })), 'max_open_bots');
   });
 
-  it('con capital 49,99 y 0 bots pasa', () => {
-    expect(
-      evaluateSignal(single({ capital: 49.99 }), state({ openBots: 0, stageStartCapital: 49.99, currentCapital: 49.99 })).ok,
-    ).toBe(true);
-  });
-
-  it('con capital 50 y 1 bot pasa; con 2 rechaza', () => {
-    const base = { stageStartCapital: 50, currentCapital: 50 };
-    expect(evaluateSignal(single({ capital: 50 }), state({ ...base, openBots: 1 })).ok).toBe(true);
-    expectRejected(evaluateSignal(single({ capital: 50 }), state({ ...base, openBots: 2 })), 'max_open_bots');
-  });
-
-  it('con mucho capital el tope sigue siendo 2', () => {
-    const base = { stageStartCapital: 5000, currentCapital: 5000 };
-    expectRejected(evaluateSignal(single({ capital: 5000, maxLossUsdt: 1 }), state({ ...base, openBots: 3 })), 'max_open_bots');
-  });
-
-  it('usa el capital actual (no el del inicio de la etapa) para elegir el tope', () => {
-    // Empezó en 60 y cayó a 49 (18%, sin pausa): rige el tope de 1 bot.
+  it('el capital actual no cambia el límite (cayó de 60 a 49 sin pausa)', () => {
     expectRejected(
       evaluateSignal(single({ capital: 49 }), state({ openBots: 1, stageStartCapital: 60, currentCapital: 49 })),
       'max_open_bots',
     );
-  });
-
-  it('respeta los topes y el umbral de la configuración', () => {
-    const config = withConfig({ maxOpenBotsBelowThreshold: 2, maxOpenBotsAboveThreshold: 3, openBotsCapitalThreshold: 100 });
-    expect(evaluateSignal(single(), state({ openBots: 1 }), config).ok).toBe(true);
-    expectRejected(evaluateSignal(single(), state({ openBots: 2 }), config), 'max_open_bots');
   });
 });
 
