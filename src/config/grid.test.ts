@@ -6,6 +6,7 @@ import { defaultGridConfig, gridConfigSchema, parseGridConfig } from './grid.js'
 describe('parseGridConfig', () => {
   it('sin argumentos devuelve los valores por defecto documentados', () => {
     expect(parseGridConfig()).toEqual({
+      enabled: false,
       rangeCandles: 40,
       minGridSpacing: 0.004,
       minGrids: 4,
@@ -20,6 +21,20 @@ describe('parseGridConfig', () => {
       closeAdxMin: 25,
     });
     expect(defaultGridConfig).toEqual(parseGridConfig({}));
+  });
+
+  it('el Grid viene pausado (enabled false) y se habilita pasando enabled: true', () => {
+    expect(defaultGridConfig.enabled).toBe(false);
+    expect(parseGridConfig({ enabled: true }).enabled).toBe(true);
+    expect(() => parseGridConfig({ enabled: 'si' })).toThrow(/enabled/);
+  });
+
+  it.each([1, 0, 'true', null, [], {}])('enabled rechaza el valor %j nombrando el parámetro', (value) => {
+    expect(() => parseGridConfig({ enabled: value })).toThrow(/enabled/);
+  });
+
+  it('enabled en undefined cae al valor por defecto (pausado)', () => {
+    expect(parseGridConfig({ enabled: undefined }).enabled).toBe(false);
   });
 
   it('adjustCoef ya no existe: pasarlo se rechaza nombrándolo y no está en los valores por defecto', () => {

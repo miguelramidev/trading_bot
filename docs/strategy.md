@@ -45,6 +45,14 @@ Para no saltar de un régimen a otro con cada vela, un cambio se confirma recié
 - la última vela cierra fuera del rango (`out_of_range`), o
 - ADX(14) > 25 (`adx_trend`: empezó una tendencia).
 
+### Estado: en pausa (TB-28)
+
+El Grid está **pausado por configuración**: el bot no emite señales de Grid. El código (`planGridNeutral`, `shouldCloseGrid`) queda y se puede seguir estudiando en el backtest.
+
+- **Por qué:** el backtest de TB-16 dio factor de beneficio 0,46 y, sin tendencia, no hay ventaja teórica neta de costos. Decisión del CEO en [TB-26](research/TB-26-estrategias-capital-chico.md).
+- **Cómo se aplica:** `enabled` en `src/config/grid.ts` vale `false` por defecto. Con eso `advise` con `strategy: 'grid'` devuelve `none` con código `grid_paused` y el motivo, sin armar plan (no cuenta como señal emitida ni como rechazo). `pnpm backtest --strategy all` deja afuera el Grid; `--strategy grid` sigue disponible para estudiarlo.
+- **Cómo se reabre:** solo con evidencia nueva, neta de costos (comisiones, funding y slippage), que lo justifique. Entonces se pone `enabled: true` por defecto y se actualiza esta sección.
+
 ## 3. Futures DCA (tendencia, TB-7)
 
 **Cuándo:** régimen de tendencia confirmado, y solo **a favor**: long en alcista, short en bajista. Con lateral o dudoso no hay plan.

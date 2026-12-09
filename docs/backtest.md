@@ -36,7 +36,7 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 
 | Opción | Qué hace | Por defecto |
 | --- | --- | --- |
-| `--strategy` | `grid`, `dca` o `all` | obligatoria |
+| `--strategy` | `grid`, `dca` o `all` (`all` corre solo las estrategias habilitadas: hoy solo DCA) | obligatoria |
 | `--symbol` | Un par en USDT (`SOLUSDT`) o `all` (los pares de `src/config/market.ts`). Todos los pares comparten una cuenta | obligatoria |
 | `--from` | Primer día (`AAAA-MM-DD`, UTC) | obligatoria |
 | `--to` | Último día, inclusive. Nunca pasa de la última vela de 4h cerrada | obligatoria |
@@ -45,6 +45,8 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 | `--grid-range` | Rango del Grid en velas de 4h (30 a 50). Solo con `--mode single` | `grid.rangeCandles` (40) |
 | `--capital` | `fixed` o `ladder`. Solo con `--mode single` | `fixed` |
 | `--help`, `-h` | Muestra el uso y termina | |
+
+**Grid en pausa (TB-28).** El Futures Grid neutral está pausado por configuración (`enabled: false` en `src/config/grid.ts`; ver `docs/strategy.md`, sección 2). `--strategy all` corre solo DCA. `--strategy grid` sigue disponible para estudiarlo: el motor habilita el Grid cuando se lo pide. `--grid-range` da error si el Grid no está entre las estrategias. Se reabre solo con evidencia neta de costos.
 
 - **Modo estudio** (el normal): el estudio completo de la sección 3. Con `--dca-tp`, `--grid-range` o `--capital` da error.
 - **Modo suelto** (`--mode single`): una sola corrida sobre `[from, to]` con la configuración, o con los valores que pases. Sirve para depurar o mirar un caso:
@@ -62,7 +64,7 @@ Códigos de salida: **0** si terminó (aunque una estrategia no se apruebe); **1
    - DCA, `takeProfitPct`: 1%, 1,5%, 2% y 3% (`dcaTakeProfitCandidates`).
    - Grid, `rangeCandles`: 30, 40 y 50 (`gridRangeCandidates`).
 3. **Elección por meseta.** El puntaje de cada valor es el promedio de la expectativa por operación (USDT) del valor y de sus vecinos en la lista. Se elige el mayor puntaje entre los valores con **30 operaciones o más**. Si empatan, gana el valor por defecto de la config. Si ningún valor llega a 30, no se elige por meseta: queda el valor por defecto y se marca `lowSample`.
-4. **Validación**, una sola vez y con los valores elegidos, con costos normales y con **costos ×2** (comisiones y deslizamiento multiplicados por `stressCostMultiplier`; los planes se arman con los costos normales, así que son las mismas señales con una ejecución más cara). Con `--strategy all` se suma una corrida **combinada** (las dos estrategias comparten la cuenta).
+4. **Validación**, una sola vez y con los valores elegidos, con costos normales y con **costos ×2** (comisiones y deslizamiento multiplicados por `stressCostMultiplier`; los planes se arman con los costos normales, así que son las mismas señales con una ejecución más cara). Si hay más de una estrategia habilitada (con el Grid en pausa, `--strategy all` corre solo DCA y no hay corrida combinada), se suma una corrida **combinada** (las estrategias comparten la cuenta).
 5. **Corrida fija, sin pausa.** Las corridas del estudio usan $20 constantes: `stage_drawdown` no se puede disparar. El informe dice en qué fecha se habría pausado el bot (`stageDrawdownWouldPauseAt` en el JSON; "Caída de la etapa" en la consola).
 6. **Escalera**, sobre **todo el período** y con los valores elegidos. Es informativa: no decide la aprobación. El plan de cada señal se arma con el capital realizado actual. Etapa 1: $20 hasta llegar a $25. Etapa 2: lo que haya más un depósito de $15, hasta $50. Termina con `goal_reached` (llegó a $50), `paused` (`risk/` devolvió `stage_drawdown`: no se toman más señales y la corrida termina cuando cierra lo abierto) o `end_of_data`.
 7. **Veredicto**, por estrategia: **APROBADA** si cumple las tres condiciones; si no, `NO (...)` con la que falla:

@@ -360,6 +360,9 @@ function evaluate(ctx: Ctx, cursor: Cursor, strategy: 'grid' | 'dca', T: number)
   }
   const lastRate = data.funding[cursor.rateIndex]?.fundingRate ?? 0; // atajo: sin fila liquidada en la ventana de carga, funding 0 (optimista), solo al inicio de la historia
   const openBots = ctx.state.open.size + ctx.state.entries.length;
+  // La pausa del Grid (`enabled: false`, TB-28) elige qué estrategia emite señales en vivo y con `--strategy all`.
+  // Si el backtest llega acá con el Grid es porque se pidió explícitamente: se estudia aunque esté pausado.
+  const configs = strategy === 'grid' ? { ...ctx.spec.configs, grid: { ...ctx.spec.configs.grid, enabled: true } } : ctx.spec.configs;
   const advice = advise({
     strategy,
     candles1h: data.candles1h.slice(w1.from, cursor.index + 1),
@@ -369,7 +372,7 @@ function evaluate(ctx: Ctx, cursor: Cursor, strategy: 'grid' | 'dca', T: number)
     filters: data.filters,
     capital: signalCapital(ctx.state.account),
     riskState: riskStateOf(ctx.state.account, openBots, T),
-    configs: ctx.spec.configs,
+    configs,
   });
   handleAdvice(ctx, advice, data.symbol, strategy, T);
 }
