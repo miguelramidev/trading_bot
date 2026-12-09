@@ -1,4 +1,5 @@
-// Prueba src/index.ts como subproceso: entorno válido (log JSON, exit 0) y sin DATABASE_URL (exit 1).
+// Prueba src/index.ts como subproceso, solo los casos que terminan en 1 antes de conectar a Binance.
+// Los de entorno válido (que conectan) están en tests/app.test.ts con el adaptador falso.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,34 +25,6 @@ function run(env: Record<string, string>, nodeArgs: string[] = []) {
 }
 
 describe('src/index.ts', () => {
-  it('con entorno válido termina en 0 y escribe una línea JSON de Pino', () => {
-    const result = run({
-      DATABASE_URL: 'postgres://trading:trading@localhost:5432/trading_bot',
-      LOG_LEVEL: 'info',
-    });
-    expect(result.status).toBe(0);
-    const lines = result.stdout.trim().split('\n');
-    expect(lines).toHaveLength(1);
-    const log = JSON.parse(lines[0] ?? '') as Record<string, unknown>;
-    expect(log.level).toBe(30);
-    expect(log.nodeEnv).toBe('development');
-    expect(typeof log.msg).toBe('string');
-  });
-
-  it('no imprime la contraseña de la base en el log', () => {
-    const result = run({ DATABASE_URL: 'postgres://u:clave-super-secreta@localhost:5432/db' });
-    expect(result.stdout).not.toContain('clave-super-secreta');
-  });
-
-  it('con LOG_LEVEL=error no escribe el log info', () => {
-    const result = run({
-      DATABASE_URL: 'postgres://trading:trading@localhost:5432/trading_bot',
-      LOG_LEVEL: 'error',
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout.trim()).toBe('');
-  });
-
   it('sin DATABASE_URL termina en 1 y nombra la variable', () => {
     const result = run({});
     expect(result.status).toBe(1);
@@ -59,13 +32,14 @@ describe('src/index.ts', () => {
     expect(result.stdout.trim()).toBe('');
   });
 
-  it('con --env-file-if-exists toma las variables del archivo y termina en 0', () => {
+  it('con --env-file-if-exists lee el archivo: su LOG_LEVEL inválido hace fallar el arranque y nombra la variable', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tb-env-'));
     try {
       const file = join(dir, 'test.env');
-      writeFileSync(file, 'DATABASE_URL=postgres://u:p@127.0.0.1:5432/db\nLOG_LEVEL=warn\n');
+      writeFileSync(file, 'DATABASE_URL=postgres://u:p@127.0.0.1:5432/db\nLOG_LEVEL=verbose\n');
       const result = run({}, [`--env-file-if-exists=${file}`]);
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/LOG_LEVEL/);
       expect(result.stderr).not.toMatch(/DATABASE_URL/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

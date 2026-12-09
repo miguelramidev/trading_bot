@@ -13,7 +13,7 @@ Documentación oficial: https://developers.binance.com/docs/derivatives/usds-mar
 2. `GET /fapi/v1/klines`: pedir al arrancar las velas necesarias para los indicadores; para el backtest, completar la caché local (hasta 1500 por pedido, paginando por `startTime`).
 3. `GET /fapi/v1/premiumIndex`: funding actual de cada par.
 
-Respetar los límites de peso de la API (cabecera `X-MBX-USED-WEIGHT-1m`); ante un 429, esperar lo que diga `Retry-After`.
+Respetar los límites de peso de la API (cabecera `X-MBX-USED-WEIGHT-1m`); ante un 429 o un 418, esperar el baneo (ver «Lo que se aprendió»).
 
 ## En vivo (websocket)
 
@@ -21,21 +21,28 @@ Desde marzo de 2026 las URLs de futuros USDⓈ-M están separadas por tipo de da
 
 | Ruta | Para qué |
 | --- | --- |
-| `wss://fstream.binance.com/market/...` | Velas, precio marca, trades agregados (lo que usa el bot) |
+| `wss://fstream.binance.com/market/...` | Velas, precio marca, trades agregados (el bot usa solo velas) |
 | `wss://fstream.binance.com/public/...` | Datos de alta frecuencia, como el libro de órdenes (`@depth`) |
 | `wss://fstream.binance.com/private/ws/<listenKey>` | Datos de la cuenta (solo si se usa una key de lectura) |
 
 Un solo stream combinado con todos los pares y temporalidades:
 
 ```
-wss://fstream.binance.com/market/stream?streams=solusdt@kline_1h/solusdt@kline_4h/solusdt@markPrice
+wss://fstream.binance.com/market/stream?streams=solusdt@kline_1h/solusdt@kline_4h
 ```
 
 - Procesar solo velas cerradas (`k.x === true`).
 - Binance corta cada conexión a las 24 horas: reconectar con backoff exponencial (1s, 2s, 4s… hasta 60s).
 - Al reconectar, rellenar el hueco con `GET /fapi/v1/klines` antes de seguir.
 - Si no llega ningún mensaje en 2 minutos, dar la conexión por muerta y reconectar.
-- Avisar por Telegram si los datos llevan más de 5 minutos sin llegar.
+- Si los datos llevan más de 5 minutos sin llegar (`stalledWarnMs`), el bot registra el log `market_data_stalled`. El aviso por Telegram llega con TB-13.
+
+## Lo que se aprendió
+
+- El SDK se usa solo para REST: sin key (`apiKey: ''`) y con sus reintentos en 0 (los reintentos son del bot). El websocket es propio, con `ws`.
+- El SDK no expone `Retry-After` en un 429 o 418. El plazo se saca del mensaje "banned until <ms>"; si no está, se espera `rateLimitFallbackMs` (60 s). Ante un ban el bot espera y reintenta: nunca cierra el proceso.
+- El reloj se mide contra `GET /fapi/v1/time` y se descartan las mediciones lentas (más de `clockMaxRttMs`). Se vuelve a medir al arrancar, en cada reconexión y cada 24 h (`exchangeInfoRefreshMs`), junto con los filtros. Mientras el reloj no haya medido bien ni una vez, de cada respuesta de velas por REST se descarta la más nueva.
+- Una vela de REST entra solo si cerró con margen según la hora del servidor; la que está en curso se descarta.
 
 ## Bots de Binance (Futures Grid y Futures DCA)
 

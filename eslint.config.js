@@ -16,6 +16,24 @@ export default tseslint.config(
       eqeqeq: 'error',
     },
   },
+  // El SDK de Binance y `ws` solo se importan dentro de src/exchange/ (el resto usa ExchangeAdapter).
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/exchange/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@binance/*', 'ws'],
+              message: 'Solo src/exchange/ importa el SDK de Binance y ws; el resto usa ExchangeAdapter.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // Los .js de configuración no están en el proyecto de TypeScript: sin reglas con tipos.
   { files: ['**/*.js'], extends: [tseslint.configs.disableTypeChecked] },
 );

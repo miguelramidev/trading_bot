@@ -20,15 +20,18 @@
     "db:check:main": "tsx src/db/main-guard.ts && tsx --env-file=.env.main src/db/check.ts"
   },
   "dependencies": {
+    "@binance/derivatives-trading-usds-futures": "^39.0.9",
     "drizzle-orm": "^0.45.4",
     "pino": "^10.4.0",
     "postgres": "^4.2.0",
+    "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.2",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
+    "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.16.0",
     "tsx": "^4.23.15",
