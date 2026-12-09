@@ -9,6 +9,8 @@ const NOW = Date.UTC(2026, 2, 10, 9, 30);
 const LAST_CLOSED_4H = Date.UTC(2026, 2, 10, 8, 0);
 
 const valid = ['--strategy', 'dca', '--symbol', 'SOLUSDT', '--from', '2025-01-01', '--to', '2025-06-30'];
+/** Igual que `valid` pero con el Grid (necesario para `--grid-range`). */
+const validGrid = ['--strategy', 'grid', ...valid.slice(2)];
 const parse = (argv: readonly string[], now = NOW) => parseBacktestArgs(argv, DEFAULT_SYMBOLS, now);
 
 function without(flag: string): string[] {
@@ -50,8 +52,27 @@ describe('parseBacktestArgs: pedido válido', () => {
   });
 
   it('--strategy all pide grid y dca; grid pide solo grid', () => {
-    expect(parse(['--strategy', 'all', ...without('--strategy')]).strategies).toEqual(['grid', 'dca']);
+    expect(parseBacktestArgs(['--strategy', 'all', ...without('--strategy')], DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca']);
     expect(parse(['--strategy', 'grid', ...without('--strategy')]).strategies).toEqual(['grid']);
+  });
+
+  it('--strategy all deja afuera el Grid mientras está pausado (por defecto) y lo incluye si está habilitado', () => {
+    const argv = ['--strategy', 'all', ...without('--strategy')];
+    expect(parse(argv).strategies).toEqual(['dca']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, false).strategies).toEqual(['dca']);
+  });
+
+  it('--strategy grid sigue valiendo con el Grid pausado', () => {
+    expect(parseBacktestArgs(['--strategy', 'grid', ...without('--strategy')], DEFAULT_SYMBOLS, NOW, false).strategies).toEqual(['grid']);
+  });
+
+  it('--grid-range se rechaza si el Grid no está entre las estrategias y se acepta si está', () => {
+    const rest = [...without('--strategy'), '--mode', 'single', '--grid-range', '40'];
+    expect(messageOf(['--strategy', 'dca', ...rest])).toContain('--grid-range solo se usa');
+    expect(messageOf(['--strategy', 'all', ...rest])).toContain('--grid-range solo se usa');
+    expect(parseBacktestArgs(['--strategy', 'grid', ...rest], DEFAULT_SYMBOLS, NOW, false).gridRangeCandles).toBe(40);
+    expect(parseBacktestArgs(['--strategy', 'all', ...rest], DEFAULT_SYMBOLS, NOW, true).gridRangeCandles).toBe(40);
   });
 
   it('--symbol all usa los pares por defecto', () => {
@@ -70,9 +91,9 @@ describe('parseBacktestArgs: pedido válido', () => {
   });
 
   it('en modo single acepta --dca-tp, --grid-range y --capital', () => {
-    const request = parse([...valid, '--mode', 'single', '--dca-tp', '0.02', '--grid-range', '35', '--capital', 'ladder']);
+    const request = parse([...validGrid, '--mode', 'single', '--dca-tp', '0.02', '--grid-range', '35', '--capital', 'ladder']);
     expect(request).toMatchObject({ mode: 'single', dcaTakeProfitPct: 0.02, gridRangeCandles: 35, capital: 'ladder' });
-    expect(request.command).toEqual({ strategy: 'dca', symbol: 'SOLUSDT', from: '2025-01-01', to: '2025-06-30', mode: 'single', capital: 'ladder' });
+    expect(request.command).toEqual({ strategy: 'grid', symbol: 'SOLUSDT', from: '2025-01-01', to: '2025-06-30', mode: 'single', capital: 'ladder' });
   });
 
   it('en modo single sin opciones extra usa capital fijo y deja el TP y el rango sin definir', () => {
@@ -83,8 +104,8 @@ describe('parseBacktestArgs: pedido válido', () => {
   });
 
   it('acepta los límites del rango del Grid (30 y 50) y del TP', () => {
-    expect(parse([...valid, '--mode', 'single', '--grid-range', '30']).gridRangeCandles).toBe(30);
-    expect(parse([...valid, '--mode', 'single', '--grid-range', '50']).gridRangeCandles).toBe(50);
+    expect(parse([...validGrid, '--mode', 'single', '--grid-range', '30']).gridRangeCandles).toBe(30);
+    expect(parse([...validGrid, '--mode', 'single', '--grid-range', '50']).gridRangeCandles).toBe(50);
   });
 });
 
@@ -194,7 +215,7 @@ describe('parseBacktestArgs: errores', () => {
   });
 
   it.each(['29', '51', '40.5', '0', '-30', 'abc', '', 'NaN'])('rechaza --grid-range fuera de rango o no entero "%s"', (value) => {
-    const message = messageOf([...valid, '--mode', 'single', '--grid-range', value]);
+    const message = messageOf([...validGrid, '--mode', 'single', '--grid-range', value]);
     expect(message).toContain('--grid-range');
     expect(message).toContain(BACKTEST_USAGE);
   });
