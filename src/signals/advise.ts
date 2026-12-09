@@ -32,10 +32,13 @@ export interface AdviseInput {
 }
 
 /** Motivos de "no hay setup": no cuentan como señal. */
-export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'no_pullback' | 'insufficient_candles';
+export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'no_pullback' | 'insufficient_candles' | 'grid_paused';
 
 /** Código de rechazo de la estrategia con el prefijo de las métricas (`grid:min_notional_per_grid`). */
 export type StrategyRejectionCode = `grid:${GridRejectionCode}` | `dca:${DcaRejectionCode}`;
+
+/** Motivo cuando el Grid está pausado por configuración (`configs.grid.enabled === false`, TB-28): no es una señal, `none`. */
+export const GRID_PAUSED_REASON = 'El Futures Grid neutral está en pausa por configuración (TB-28): no se arman planes de Grid.';
 
 /** Código de rechazo de `risk/` con el prefijo de las métricas (`risk:max_open_bots`). */
 export type RiskRejectionCode = `risk:${RuleRejectionCode}`;
@@ -45,7 +48,7 @@ export type RiskRejectionCode = `risk:${RuleRejectionCode}`;
  * rechazada por `risk/` (`pause: true` con `stage_drawdown`: quien llama tiene que persistir la pausa) o aprobada.
  */
 export type Advice =
-  | { kind: 'none'; code: NoSetupCode }
+  | { kind: 'none'; code: NoSetupCode; reason?: string }
   | { kind: 'strategy_rejected'; code: StrategyRejectionCode; reason: string }
   | { kind: 'risk_rejected'; code: RiskRejectionCode; reason: string; pause?: true }
   | { kind: 'signal'; plan: GridPlan | DcaPlan; summary: RiskSignalSummary };
@@ -55,6 +58,7 @@ type PlanOutcome = Advice | { kind: 'plan'; plan: GridPlan | DcaPlan; summary: R
 
 function planGrid(input: AdviseInput): PlanOutcome {
   const { configs, regime, fundingRate } = input;
+  if (!configs.grid.enabled) return { kind: 'none', code: 'grid_paused', reason: GRID_PAUSED_REASON };
   const result = planGridNeutral({
     capital: input.capital,
     candles: input.candles4h,

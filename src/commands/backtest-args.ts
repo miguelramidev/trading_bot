@@ -2,7 +2,7 @@
 // por parámetro y los errores salen como BacktestArgsError con un mensaje en español y el uso.
 import { parseArgs } from 'node:util';
 import { parseDcaConfig } from '../config/dca.js';
-import { parseGridConfig } from '../config/grid.js';
+import { defaultGridConfig, parseGridConfig } from '../config/grid.js';
 import { INTERVAL_MS } from '../exchange/types.js';
 
 /** Argumento inválido o faltante; el mensaje está pensado para mostrarse tal cual al usuario. */
@@ -17,6 +17,7 @@ export class BacktestArgsError extends Error {
 export const BACKTEST_USAGE = [
   'Uso: pnpm backtest --strategy <grid|dca|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD>',
   '                    [--mode study|single] [--dca-tp <fracción>] [--grid-range <30-50>] [--capital fixed|ladder]',
+  '  --strategy all corre las estrategias habilitadas (hoy solo DCA: el Grid está en pausa, TB-28); --strategy grid lo corre igual.',
   '  --mode study (por defecto): estudio completo (optimización 70% / validación 30%).',
   '  --mode single: una sola corrida; admite --dca-tp, --grid-range y --capital. Con study dan error.',
   '  --to es inclusivo y no pasa de la última vela de 4h cerrada.',
@@ -53,9 +54,10 @@ function required(value: string | undefined, flag: string): string {
   return value;
 }
 
-function parseStrategies(text: string): ('grid' | 'dca')[] {
+/** `all` deja afuera el Grid mientras esté pausado (TB-28); pedirlo con `--strategy grid` sigue valiendo. */
+function parseStrategies(text: string, gridEnabled: boolean): ('grid' | 'dca')[] {
   if (text === 'grid' || text === 'dca') return [text];
-  if (text === 'all') return ['grid', 'dca'];
+  if (text === 'all') return gridEnabled ? ['grid', 'dca'] : ['dca'];
   throw new BacktestArgsError(`--strategy debe ser grid, dca o all; recibí "${text}".\n${BACKTEST_USAGE}`);
 }
 
@@ -88,10 +90,16 @@ function validated(flag: string, text: string, check: (value: number) => void): 
 /**
  * Convierte los argumentos de la línea de comandos en un pedido de backtest. `--to` es el día inclusivo y nunca pasa de la última vela
  * de 4h cerrada antes de `nowMs`.
+ * `gridEnabled` (por defecto el de la config) decide si `all` incluye el Grid.
  * @throws BacktestArgsError si falta una opción obligatoria, hay un valor inválido, una opción desconocida, `--dca-tp`, `--grid-range`
  *   o `--capital` con el modo `study`, o `from` no es anterior a `to`.
  */
-export function parseBacktestArgs(argv: readonly string[], defaultSymbols: readonly string[], nowMs: number): BacktestRequest {
+export function parseBacktestArgs(
+  argv: readonly string[],
+  defaultSymbols: readonly string[],
+  nowMs: number,
+  gridEnabled: boolean = defaultGridConfig.enabled,
+): BacktestRequest {
   let values;
   try {
     ({ values } = parseArgs({
@@ -133,11 +141,15 @@ export function parseBacktestArgs(argv: readonly string[], defaultSymbols: reado
   const to = Math.min(lastClosed4h, dayStart('--to', toText) + DAY_MS);
   if (from >= to) throw new BacktestArgsError('--from debe ser anterior a --to y a la última vela de 4h cerrada.');
 
+  const strategies = parseStrategies(strategy, gridEnabled);
+  if (values['grid-range'] !== undefined && !strategies.includes('grid')) {
+    throw new BacktestArgsError(`--grid-range solo se usa si el Grid está entre las estrategias (--strategy grid, o all con el Grid habilitado).\n${BACKTEST_USAGE}`);
+  }
   const dcaTp = values['dca-tp'];
   const gridRange = values['grid-range'];
   const capital = values.capital ?? 'fixed';
   return {
-    strategies: parseStrategies(strategy),
+    strategies,
     symbols: parseSymbols(symbol, defaultSymbols),
     from,
     to,

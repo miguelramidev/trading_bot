@@ -6,6 +6,12 @@ const positiveInt = z.number().int().positive();
 /** Parámetros del Futures Grid neutral. Todos los valores son iniciales y se ajustan con el backtest. */
 export const gridConfigSchema = z
   .strictObject({
+    /**
+     * Interruptor del Grid. `false` = pausado (TB-28): `advise` no arma plan y el bot no emite señales de Grid.
+     * El código sigue y el backtest lo puede estudiar pasando `enabled: true`. Se reabre solo con evidencia neta de costos
+     * (docs/strategy.md, sección 2).
+     */
+    enabled: z.boolean().default(false),
     /** Velas de 4h cerradas con las que se mide el rango (máximo y mínimo). Permitido: 30 a 50. */
     rangeCandles: z.number().int().min(30).max(50).default(40),
     /** Separación mínima entre grillas como fracción del techo del rango (0.004 = 0,40%): paso ÷ techo. */
