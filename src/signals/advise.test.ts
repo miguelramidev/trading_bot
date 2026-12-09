@@ -9,7 +9,9 @@ import type { Regime, RegimeReading } from '../regime/detector.js';
 import type { RiskState } from '../risk/rules.js';
 import { fourHourSeries, hourlySeries, mirror, solFilters } from '../../tests/fixtures/dca/candles.js';
 import type { DcaBar } from '../strategies/dca/types.js';
-import { advise, type AdviseInput } from './advise.js';
+import { countSignals } from '../metrics/signals.js';
+import type { SignalEvent } from '../metrics/types.js';
+import { advise, GRID_PAUSED_REASON, type AdviseInput } from './advise.js';
 
 const NOW = Date.UTC(2024, 0, 13, 12, 0, 0);
 
@@ -43,6 +45,9 @@ function flat4h(): Candle[] {
   return toCandles(bars, '4h', 14_400_000);
 }
 
+/** El Grid viene pausado por defecto (TB-28): las pruebas de su plan lo habilitan. */
+const enabledGrid = { ...defaultGridConfig, enabled: true };
+
 const okRisk: RiskState = { openBots: 0, closedResults: [], stageStartCapital: 200, currentCapital: 200, paused: false, now: NOW };
 
 function gridInput(overrides: Partial<AdviseInput> = {}): AdviseInput {
@@ -55,7 +60,7 @@ function gridInput(overrides: Partial<AdviseInput> = {}): AdviseInput {
     filters: solFilters,
     capital: 20,
     riskState: { ...okRisk, stageStartCapital: 20, currentCapital: 20 },
-    configs: { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig },
+    configs: { grid: enabledGrid, dca: defaultDcaConfig, risk: defaultRiskConfig },
     ...overrides,
   };
 }
@@ -79,6 +84,35 @@ function dcaInput(side: 'long' | 'short' = 'long', overrides: Partial<AdviseInpu
 }
 
 describe('advise: none', () => {
+  it('grid pausado (enabled false): none/grid_paused con motivo, sin plan, con régimen lateral o no', () => {
+    const configs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig };
+    const expected = { kind: 'none', code: 'grid_paused', reason: GRID_PAUSED_REASON };
+    expect(advise(gridInput({ configs }))).toEqual(expected);
+    expect(advise(gridInput({ configs, regime: reading('tendencia_alcista') }))).toEqual(expected);
+  });
+
+  it('grid pausado con velas insuficientes: grid_paused (la pausa se mira antes que las velas)', () => {
+    const configs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig };
+    const expected = { kind: 'none', code: 'grid_paused', reason: GRID_PAUSED_REASON };
+    expect(advise(gridInput({ configs, candles4h: [] }))).toEqual(expected);
+    expect(advise(gridInput({ configs, candles4h: flat4h().slice(-10) }))).toEqual(expected);
+  });
+
+  it('los grid_paused no suman a emitted en countSignals (solo se registran los eventos con setup)', () => {
+    const configs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig };
+    const events: SignalEvent[] = [];
+    for (let t = 0; t < 3; t++) {
+      const advice = advise(gridInput({ configs }));
+      expect(advice.kind).toBe('none');
+      // Igual que el motor: un `none` no genera evento.
+      if (advice.kind !== 'none') events.push({ t, strategy: 'grid', symbol: 'SOLUSDT', outcome: 'taken' });
+    }
+    const summary = countSignals(events);
+    expect(summary.emitted).toBe(0);
+    expect(summary.rejected).toEqual({});
+    expect(summary.byStrategy).toEqual({});
+  });
+
   it('grid con régimen no lateral: not_lateral', () => {
     for (const r of ['tendencia_alcista', 'tendencia_bajista', 'dudoso'] as const) {
       expect(advise(gridInput({ regime: reading(r) }))).toEqual({ kind: 'none', code: 'not_lateral' });
@@ -106,6 +140,14 @@ describe('advise: none', () => {
 });
 
 describe('advise: strategy_rejected', () => {
+  it('grid habilitado (enabled true) con el mismo setup arma la señal', () => {
+    expect(advise(gridInput()).kind).toBe('signal');
+  });
+
+  it('dca no se ve afectado por la pausa del grid', () => {
+    expect(advise(dcaInput()).kind).toBe('signal');
+  });
+
   it('grid con capital chico: grid:min_notional_per_grid con motivo', () => {
     const advice = advise(gridInput({ capital: 5 }));
     expect(advice).toMatchObject({ kind: 'strategy_rejected', code: 'grid:min_notional_per_grid' });

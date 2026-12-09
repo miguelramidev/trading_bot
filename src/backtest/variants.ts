@@ -1,0 +1,109 @@
+// Registro de variantes probadas (TB-29): cada corrida de `pnpm backtest` deja una línea en `data/backtest/variants.jsonl`, y el
+// conteo de variantes por estrategia y período que se superponen sale de ahí. Funciones puras: leer y escribir el archivo lo hace
+// el comando. Fechas AAAA-MM-DD (UTC), que se comparan como texto.
+import { z } from 'zod';
+import type { StudyConfigs } from './study.js';
+
+/** Estrategias que se cuentan. */
+const STRATEGIES = ['grid', 'dca'] as const;
+type CountedStrategy = (typeof STRATEGIES)[number];
+
+const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const variantRecordSchema = z.strictObject({
+  /** Momento de la corrida (ISO 8601, UTC). */
+  at: z.string(),
+  strategies: z.array(z.enum(STRATEGIES)).min(1),
+  mode: z.enum(['study', 'single']),
+  symbols: z.array(z.string()),
+  from: dayText,
+  to: dayText,
+  /** Variantes de parámetro evaluadas por estrategia en esta corrida (en el estudio, todos los candidatos; en la suelta, 1). */
+  tried: z.record(z.string(), z.number().int().positive()),
+  /** Parámetros usados (los candidatos en el estudio; los valores pedidos en la corrida suelta). */
+  params: z.record(z.string(), z.unknown()),
+});
+
+/** Una línea del registro. */
+export type VariantRecord = z.infer<typeof variantRecordSchema>;
+
+/** Variantes probadas por estrategia en los períodos que se superponen con el pedido. */
+export type VariantCount = Record<CountedStrategy, number>;
+
+/** Estrategias y período (AAAA-MM-DD, inclusive) del que se quiere el conteo. */
+export interface VariantQuery {
+  strategies: readonly CountedStrategy[];
+  from: string;
+  to: string;
+}
+
+/**
+ * Lee el texto de `variants.jsonl` (una línea JSON por corrida; las vacías y un BOM al inicio se ignoran). `source` es la ruta, para los mensajes.
+ * @throws Error con la ruta y el número de línea si alguna no es un registro válido; hay que corregirla o quitarla a mano.
+ */
+export function parseVariantLines(text: string, source = 'variants.jsonl'): VariantRecord[] {
+  const records: VariantRecord[] = [];
+  const fix = 'Corregí o quitá esa línea; borrar el archivo pierde el conteo.';
+  text.replace(/^\uFEFF/, '').split('\n').forEach((line, index) => {
+    if (line.trim() === '') return;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      throw new Error(`${source}, línea ${index + 1}: no es JSON. ${fix}`);
+    }
+    const parsed = variantRecordSchema.safeParse(raw);
+    if (!parsed.success) throw new Error(`${source}, línea ${index + 1}: registro inválido (${parsed.error.issues[0]?.message ?? ''}). ${fix}`);
+    records.push(parsed.data);
+  });
+  return records;
+}
+
+/** La línea (sin salto de final) que se agrega al archivo. */
+export function variantLine(record: VariantRecord): string {
+  return JSON.stringify(record);
+}
+
+/**
+ * Cuenta, por cada estrategia pedida, las variantes de las corridas que la incluyen y cuyo período se superpone con
+ * `[from, to]` (superposición inclusive: compartir un solo día cuenta). Las estrategias no pedidas quedan en 0.
+ */
+export function countVariants(records: readonly VariantRecord[], query: VariantQuery): VariantCount {
+  const counts: VariantCount = { grid: 0, dca: 0 };
+  for (const record of records) {
+    if (record.from > query.to || query.from > record.to) continue;
+    for (const strategy of query.strategies) counts[strategy] += record.tried[strategy] ?? 0;
+  }
+  return counts;
+}
+
+/** La corrida que se registra: lo que pidió el comando (fechas AAAA-MM-DD) y el modo. */
+export interface VariantRun {
+  strategies: readonly CountedStrategy[];
+  mode: 'study' | 'single';
+  symbols: readonly string[];
+  from: string;
+  to: string;
+  capital: 'fixed' | 'ladder';
+}
+
+/**
+ * Arma el registro de una corrida. El estudio prueba todos los candidatos de cada estrategia (`dcaTakeProfitCandidates`,
+ * `gridRangeCandidates`); la corrida suelta, un solo valor (el de `configs`, con lo que haya pedido el comando).
+ */
+export function variantRecordOf(run: VariantRun, configs: StudyConfigs, at: number): VariantRecord {
+  const study = run.mode === 'study';
+  const tried: Record<string, number> = {};
+  const params: Record<string, unknown> = study ? {} : { capital: run.capital };
+  if (run.strategies.includes('dca')) {
+    tried['dca'] = study ? configs.backtest.dcaTakeProfitCandidates.length : 1;
+    if (study) params['dcaTakeProfitCandidates'] = configs.backtest.dcaTakeProfitCandidates;
+    else params['dcaTakeProfitPct'] = configs.dca.takeProfitPct;
+  }
+  if (run.strategies.includes('grid')) {
+    tried['grid'] = study ? configs.backtest.gridRangeCandidates.length : 1;
+    if (study) params['gridRangeCandidates'] = configs.backtest.gridRangeCandidates;
+    else params['gridRangeCandles'] = configs.grid.rangeCandles;
+  }
+  return { at: new Date(at).toISOString(), strategies: [...run.strategies], mode: run.mode, symbols: [...run.symbols], from: run.from, to: run.to, tried, params };
+}

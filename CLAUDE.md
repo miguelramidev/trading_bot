@@ -14,6 +14,7 @@ Bot de **señales** de trading para futuros USDⓈ-M de Binance. Analiza el merc
 5. **Sin mirar el futuro en el backtest.** Una decisión en la vela `t` solo usa datos hasta `t`. Las comisiones, el funding y el slippage siempre se incluyen.
 6. **Cantidades y precios redondeados a los filtros del par** (`tickSize`, `stepSize`, `minNotional` de `exchangeInfo`), nunca a mano.
 7. **Mismo código en backtest, papel y real.** `indicators/`, `strategies/` y `risk/` son funciones puras (velas y configuración entran, señales salen), sin red, base de datos ni reloj del sistema.
+8. **Toda prueba cuyo resultado se use para decidir sigue el protocolo de validación** (`docs/backtest.md`, sección 7): la hipótesis se escribe y se commitea antes de correr (`docs/validation/`), cada variante probada queda contada, hay ventaja real solo con t mayor al umbral configurado (`minTStatistic`, hoy 3; si no, "no concluyente") y el papel prueba la ejecución, no la ventaja.
 
 ## Stack
 
@@ -42,7 +43,7 @@ src/
   db/          esquema y migraciones
   config/      configuración validada con Zod
 tests/         tests de integración (los unitarios van junto al archivo: *.test.ts)
-docs/          estrategia, riesgo, Binance, diseños e investigaciones
+docs/          estrategia, riesgo, Binance, diseños, investigaciones y validación (plantilla de hipótesis)
 ```
 
 ## Comandos
@@ -59,7 +60,7 @@ Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por se
 - Arrancar el bot: `pnpm dev` (lee `.env`; se conecta a Binance, carga las velas y loguea `market_ready` y `candle_closed`; Ctrl+C lo cierra; el modo papel llega más adelante)
 - Descargar histórico: `pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>] [--interval <15m|1h|4h>]` (escribe en la caché SQLite local `data/candles/candles.db`, ignorada por git, no en la base; guía en `docs/candles.md`)
 - Descargar funding y filtros de los pares: `pnpm funding:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]` (misma caché; el backtest los necesita)
-- Backtest (TB-16): `pnpm backtest --strategy <grid|dca|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD> [--mode study|single] [--dca-tp <fracción>] [--grid-range <30-50>] [--capital fixed|ladder]` (lee solo la caché local, sin red; antes hacen falta `candles:sync --from <desde − 170 días>` y `funding:sync --from <desde − 1 día>`; escribe el JSON en `data/backtest/`, ignorada por git; `--dca-tp`, `--grid-range` y `--capital` solo con `--mode single`; guía en `docs/backtest.md`)
+- Backtest (TB-16): `pnpm backtest --strategy <grid|dca|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD> [--mode study|single] [--dca-tp <fracción>] [--grid-range <30-50>] [--capital fixed|ladder]` (`all` corre las estrategias habilitadas, hoy solo DCA: el Grid está en pausa; lee solo la caché local, sin red; antes hacen falta `candles:sync --from <desde − 170 días>` y `funding:sync --from <desde − 1 día>`; escribe el JSON y el registro de variantes `variants.jsonl` en `data/backtest/`, ignorada por git; `--dca-tp`, `--grid-range` y `--capital` solo con `--mode single`; guía en `docs/backtest.md`)
 
 Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan PGlite (`tests/helpers/db.ts`). PGlite trae Postgres 19 y Neon usa 16: toda migración se prueba en la rama `dev` de Neon antes de `main`.
 
@@ -82,5 +83,5 @@ La base guarda solo señales con su contexto de mercado, operaciones y bots abie
 - Ramas por ticket, desde `main`: `feature/TB-<n>-<resumen>`, `fix/TB-<n>-<resumen>`, `task/TB-<n>-<resumen>`. PR a `main`; los mergea el CEO.
 - Estados de Jira: "Por hacer" → "En curso" al empezar. Al abrir el PR sigue en "En curso" (no hay estado de revisión); pasa a "Listo" cuando se mergea. "Descartado" si se abandona.
 - Tipos de ticket: Tarea (la mayoría), Historia, Error, Epic. No se usan épicas por ahora: los tickets se agrupan con etiquetas (`investigacion`, `datos`, `estrategia`, `grid`, `dca`, `riesgo`, `notificaciones`, `registro`, `validacion`, `operacion`, `infra`, `forex`).
-- Al terminar una prueba (backtest, papel o real), sus números van a la sección "Resultados" del ticket: período, pares, cantidad de operaciones, expectativa, % de aciertos, drawdown máximo y conclusión.
+- Al terminar una prueba (backtest, papel o real), sus números van a la sección "Resultados" del ticket: período, pares, cantidad de operaciones, expectativa, % de aciertos, drawdown máximo, variantes contadas, t y conclusión (la plantilla de `docs/validation/` pide lo mismo).
 - Este proyecto no usa colección de API (no expone una API HTTP).

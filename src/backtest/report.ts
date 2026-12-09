@@ -3,10 +3,12 @@
 // pone el comando. Fechas en UTC (ISO 8601 en el JSON; AAAA-MM-DD en las tablas); montos en USDT; porcentajes como fracción en el JSON
 // y como porcentaje en las tablas.
 import type { RegimeConfig } from '../config/regime.js';
-import type { Metrics, SignalSummary } from '../metrics/index.js';
+import type { ValidationConfig } from '../config/validation.js';
+import { assessSignificance, resultsInR, type Metrics, type Significance, type SignalSummary } from '../metrics/index.js';
 import type { BacktestData } from './data.js';
 import type { Approval, OptimizationRow, RunSummary, StudyConfigs, StudyResult } from './study.js';
 import type { Costs } from './types.js';
+import type { VariantCount } from './variants.js';
 
 /** Versión del formato del JSON. */
 export const REPORT_SCHEMA_VERSION = 1;
@@ -23,6 +25,14 @@ export const FILL_RULES =
   'si la apertura salta más allá del stop, se sale en la apertura. En el Grid, una vela hace como máximo un ciclo por intervalo y se toma el peor de los dos recorridos. ' +
   'El funding se cobra en cada liquidación con signo, sobre la posición abierta.';
 
+/** Protocolo de validación (TB-29): el umbral de t y cuántas variantes se probaron en el período (con esta corrida). */
+export interface Protocol {
+  validation: ValidationConfig;
+  /** Operaciones mínimas para hablar de ventaja (`backtest.minTradesForSignificance`). */
+  minTrades: number;
+  variants: VariantCount;
+}
+
 /** Lo que el JSON necesita además de los resultados. */
 export interface ReportMeta {
   /** Momento de la corrida (ms UTC); lo pasa el comando. */
@@ -33,12 +43,20 @@ export interface ReportMeta {
   configs: StudyConfigs & { regime: RegimeConfig };
   /** Costos base de la corrida (sin multiplicar). */
   costs: Costs;
+  protocol: Protocol;
 }
 
 /** Objeto JSON del informe. */
 export type JsonReport = Record<string, unknown>;
 
 const DAY_MS = 86_400_000;
+
+/** Qué dice el informe de una corrida según su t. */
+export const NOT_CONCLUSIVE = 'no concluyente';
+const REAL_EDGE = 'ventaja real (t por encima del umbral)';
+const significanceOf = (run: RunSummary, protocol: Protocol): Significance =>
+  assessSignificance(resultsInR(run.trades), { ...protocol.validation, minTrades: protocol.minTrades });
+const conclusionOf = (s: Significance): string => (s.conclusive ? REAL_EDGE : NOT_CONCLUSIVE);
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 const isoSeconds = (ms: number): string => iso(ms).replace(/\.\d{3}Z$/, 'Z');
@@ -113,6 +131,11 @@ function assumptionsJson(meta: ReportMeta): JsonReport {
   return { filters: Object.fromEntries(filters), costs: meta.costs, configs: { grid, dca, risk, regime, backtest }, fillRules: FILL_RULES };
 }
 
+function significanceJson(run: RunSummary, protocol: Protocol): JsonReport {
+  const s = significanceOf(run, protocol);
+  return { n: s.n, meanR: s.mean, t: s.t, minTStatistic: protocol.validation.minTStatistic, conclusion: conclusionOf(s), tradesNeeded: s.tradesNeeded };
+}
+
 function baseJson(meta: ReportMeta, fundingMarkFallbacks: Record<string, number>): JsonReport {
   return {
     schemaVersion: REPORT_SCHEMA_VERSION,
@@ -121,6 +144,7 @@ function baseJson(meta: ReportMeta, fundingMarkFallbacks: Record<string, number>
     whatItMeasures: WHAT_IT_MEASURES,
     assumptions: assumptionsJson(meta),
     data: dataJson(meta.data, fundingMarkFallbacks),
+    variants: { overlappingPeriod: meta.protocol.variants, minTStatistic: meta.protocol.validation.minTStatistic, powerZ: meta.protocol.validation.powerZ },
   };
 }
 
@@ -151,6 +175,11 @@ export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
       ...(validation.grid === undefined ? {} : { grid: pairJson(validation.grid) }),
       ...(validation.combined === undefined ? {} : { combined: runReportJson(validation.combined) }),
     },
+    significance: {
+      ...(validation.dca === undefined ? {} : { dca: significanceJson(validation.dca.base, meta.protocol) }),
+      ...(validation.grid === undefined ? {} : { grid: significanceJson(validation.grid.base, meta.protocol) }),
+      ...(validation.combined === undefined ? {} : { combined: significanceJson(validation.combined, meta.protocol) }),
+    },
     ladder: runReportJson(study.ladder),
     approval: study.approval,
   };
@@ -158,7 +187,7 @@ export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
 
 /** JSON de una corrida suelta (`--mode single`): el mismo encabezado y un solo `run`. */
 export function singleJson(run: RunSummary, meta: ReportMeta): JsonReport {
-  return { ...baseJson(meta, run.dataNotes.fundingMarkFallbacks), run: runReportJson(run) };
+  return { ...baseJson(meta, run.dataNotes.fundingMarkFallbacks), run: runReportJson(run), significance: significanceJson(run, meta.protocol) };
 }
 
 // --- Tablas de consola ---
@@ -226,6 +255,22 @@ function validationTable(study: StudyResult): string {
   return table(['Estrategia', ...METRIC_HEADERS, 'Exp. USDT x2', 'Veredicto', 'Nota'], rows);
 }
 
+/** Operaciones necesarias para mostrar: nunca menos que el mínimo del protocolo. */
+const needed = (s: Significance, minTrades: number): string => (s.tradesNeeded === null ? '-' : String(Math.max(s.tradesNeeded, minTrades)));
+
+/** Variantes probadas y t de cada corrida (en R por operación): el protocolo de `docs/backtest.md`. */
+function significanceSection(rows: readonly { label: string; run: RunSummary }[], protocol: Protocol): string {
+  const { validation, variants } = protocol;
+  const body = rows.map(({ label, run }) => {
+    const s = significanceOf(run, protocol);
+    return [label, String(s.n), s.mean.toFixed(3), s.t === null ? '-' : s.t.toFixed(2), conclusionOf(s), needed(s, protocol.minTrades)];
+  });
+  const tried = `Variantes probadas en períodos que se superponen (con esta corrida): grid ${variants.grid}, dca ${variants.dca}.`;
+  const rule = `Ventaja real solo con t > ${validation.minTStatistic}, al menos ${protocol.minTrades} operaciones y las necesarias según la fórmula; por debajo, ${NOT_CONCLUSIVE}. El papel prueba la ejecución, no la ventaja. ` +
+    `Operaciones necesarias: el mayor entre el mínimo y el total para llegar a ese t (z de potencia ${validation.powerZ}).`;
+  return `${tried}\n${rule}\n${table(['Estrategia', 'n', 'Media R', 't', 'Conclusión', 'Operaciones necesarias'], body)}`;
+}
+
 function signalsLines(label: string, run: RunSummary): string {
   const s: SignalSummary = run.signals;
   const codes = Object.entries(s.rejected).sort((a, b) => b[1] - a[1]);
@@ -270,14 +315,21 @@ function ladderLines(run: RunSummary): string {
 const section = (title: string, body: string): string => `\n== ${title} ==\n${body}`;
 const range = (p: { from: number; to: number }): string => `${day(p.from)} a ${day(p.to - 1)}`;
 
-/** Tablas del estudio para la consola: qué mide, optimización, validación, señales y escalera. */
-export function renderStudy(study: StudyResult): string {
+/** Tablas del estudio para la consola: qué mide, optimización, validación, significancia, señales y escalera. */
+export function renderStudy(study: StudyResult, protocol: Protocol): string {
   const { chosen } = study.optimization;
   const signals = (['dca', 'grid'] as const).flatMap((s) => {
     const pair = study.validation[s];
     return pair === undefined ? [] : [signalsLines(s, pair.base)];
   });
   const first = study.validation.dca ?? study.validation.grid;
+  const significant = [
+    ...(['dca', 'grid'] as const).flatMap((s) => {
+      const pair = study.validation[s];
+      return pair === undefined ? [] : [{ label: s, run: pair.base }];
+    }),
+    ...(study.validation.combined === undefined ? [] : [{ label: 'combinada', run: study.validation.combined }]),
+  ];
   return [
     section('Qué mide y qué no', WHAT_IT_MEASURES),
     section(
@@ -291,6 +343,7 @@ export function renderStudy(study: StudyResult): string {
     ),
     section(`Validación (${range(study.split.validation)}, una sola vez con los valores elegidos)`, validationTable(study)),
     first === undefined ? '' : section('Caída de la etapa (corrida fija)', pauseLine(first.base)),
+    section('Significancia (validación)', significanceSection(significant, protocol)),
     section(`Señales con $${study.ladder.fixedCapital} (validación)`, signals.join('\n')),
     section(`Escalera (${range(study.ladder.period)}, informativa)`, ladderLines(study.ladder)),
   ]
@@ -299,7 +352,7 @@ export function renderStudy(study: StudyResult): string {
 }
 
 /** Tablas de una corrida suelta para la consola. */
-export function renderSingle(run: RunSummary): string {
+export function renderSingle(run: RunSummary, protocol: Protocol): string {
   const label = run.params.strategies.join('+');
   return [
     section('Qué mide y qué no', WHAT_IT_MEASURES),
@@ -307,6 +360,7 @@ export function renderSingle(run: RunSummary): string {
       `Corrida (${range(run.period)}, ${run.capitalMode === 'ladder' ? 'escalera' : `$${run.fixedCapital} fijos`})`,
       table(['Estrategia', ...METRIC_HEADERS, 'Nota'], [[label, ...metricsCells(run.metrics.all), insignificant(run.metrics.all)]]),
     ),
+    section('Significancia', significanceSection([{ label, run }], protocol)),
     section('Señales', signalsLines(label, run)),
     section(run.capitalMode === 'ladder' ? 'Escalera' : 'Caída de la etapa', run.capitalMode === 'ladder' ? ladderLines(run) : pauseLine(run)),
   ].join('\n');
