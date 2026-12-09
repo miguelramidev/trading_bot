@@ -7,7 +7,8 @@ import { defaultBacktestConfig, parseBacktestConfig } from '../config/backtest.j
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultRiskConfig } from '../config/risk.js';
-import { FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson, type ReportMeta } from './report.js';
+import { defaultValidationConfig } from '../config/validation.js';
+import { FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson, type Protocol, type ReportMeta } from './report.js';
 import { costsOf, runSingle, runStudy, type StudyConfigs } from './study.js';
 
 const DAY = 86_400_000;
@@ -21,6 +22,7 @@ const data = { [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) };
 const days = Math.floor(bars.length / 24);
 const request = { strategies: ['dca', 'grid'] as const, symbols: [SYMBOL], from: T0, to: T0 + days * DAY };
 
+const protocol: Protocol = { validation: defaultValidationConfig, minTrades: defaultBacktestConfig.minTradesForSignificance, variants: { grid: 7, dca: 8 } };
 const defaults: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
 const lenient: StudyConfigs = { ...defaults, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
 
@@ -31,6 +33,7 @@ function metaFor(configs: StudyConfigs, mode: 'study' | 'single' = 'study'): Rep
     data,
     configs: { ...configs, regime: fastRegimeConfig },
     costs: costsOf(configs),
+    protocol,
   };
 }
 
@@ -176,7 +179,7 @@ describe('capital fijo y caída de la etapa tomados de la configuración', () =>
     const run = runSingle(data, { ...request, strategies: ['dca'] }, custom, 'fixed');
     expect(run.fixedCapital).toBe(30);
     expect(run.stageDrawdownPause).toBe(0.2);
-    const text = renderSingle(run);
+    const text = renderSingle(run, protocol);
     expect(text).toContain('$30 fijos');
     expect(text).toContain('La caída del 20.0%');
     expect(text).not.toContain('$20 fijos');
@@ -184,7 +187,7 @@ describe('capital fijo y caída de la etapa tomados de la configuración', () =>
   });
 
   it('el informe del estudio dice "$30 fijos" y "Señales con $30" y la caída del 20%', () => {
-    const text = renderStudy(runStudy(data, request, custom));
+    const text = renderStudy(runStudy(data, request, custom), protocol);
     expect(text).toContain('$30 fijos');
     expect(text).toContain('== Señales con $30 (validación) ==');
     expect(text).toContain('La caída del 20.0%');
@@ -207,7 +210,7 @@ describe('señales tomadas que no se abrieron', () => {
     const dca = base.validation.dca;
     if (dca === undefined) throw new Error('se esperaba la validación de dca');
     const edited = { ...base, validation: { ...base.validation, dca: { ...dca, base: { ...dca.base, dataNotes: { ...dca.base.dataNotes, entriesDropped: 5 } } } } };
-    expect(renderStudy(edited)).toContain('Señales tomadas que no se abrieron (hueco o fin del período): 5');
+    expect(renderStudy(edited, protocol)).toContain('Señales tomadas que no se abrieron (hueco o fin del período): 5');
   });
 });
 
@@ -226,7 +229,7 @@ describe('singleJson', () => {
 });
 
 describe('renderStudy', () => {
-  const text = renderStudy(study);
+  const text = renderStudy(study, protocol);
 
   it('empieza con la sección "Qué mide y qué no"', () => {
     expect(text.trimStart().startsWith('== Qué mide y qué no ==')).toBe(true);
@@ -267,7 +270,7 @@ describe('renderStudy', () => {
 
   it('no escribe "sin significancia" cuando todas las corridas alcanzan el mínimo', () => {
     const result = runStudy(data, request, lenient);
-    expect(renderStudy(result)).not.toContain('sin significancia');
+    expect(renderStudy(result, protocol)).not.toContain('sin significancia');
   });
 
   it('el veredicto dice NO con el motivo cuando no aprueba', () => {
@@ -278,20 +281,20 @@ describe('renderStudy', () => {
 
   it('el veredicto dice APROBADA cuando cumple las tres condiciones', () => {
     expect(approvedStudy.approval.dca?.pass).toBe(true);
-    const approved = renderStudy(approvedStudy);
+    const approved = renderStudy(approvedStudy, protocol);
     expect(approved).toContain('APROBADA');
     expect(approved).not.toMatch(/NO \(/);
   });
 
   it('con una estrategia sola no muestra la fila ni el rótulo de la otra', () => {
-    const only = renderStudy(approvedStudy);
+    const only = renderStudy(approvedStudy, protocol);
     expect(only).not.toContain('Grid: rango');
     expect(only).not.toContain('combinada');
     expect(only).not.toMatch(/^grid /m);
   });
 
   it('no deja valores sin formato (NaN, undefined, Infinity)', () => {
-    for (const out of [text, renderStudy(approvedStudy)]) {
+    for (const out of [text, renderStudy(approvedStudy, protocol)]) {
       expect(out).not.toMatch(/NaN|undefined|Infinity|\[object/);
     }
   });
@@ -300,7 +303,7 @@ describe('renderStudy', () => {
 describe('renderSingle', () => {
   it('empieza con "Qué mide y qué no" y muestra una fila con las columnas de métricas', () => {
     const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
-    const text = renderSingle(run);
+    const text = renderSingle(run, protocol);
     expect(text.trimStart().startsWith('== Qué mide y qué no ==')).toBe(true);
     expect(text).toContain('== Corrida (2024-01-01 a 2024-03-05, $20 fijos) ==');
     const header = text.split('\n').find((line) => line.startsWith('Estrategia'));
@@ -312,7 +315,7 @@ describe('renderSingle', () => {
 
   it('en modo escalera muestra las etapas', () => {
     const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'ladder');
-    const text = renderSingle(run);
+    const text = renderSingle(run, protocol);
     expect(text).toContain('escalera');
     expect(text).toContain('== Escalera ==');
     expect(text).toContain('Etapa 1: 2024-01-01 ($20.00)');
@@ -321,6 +324,87 @@ describe('renderSingle', () => {
   it('con menos de 30 operaciones dice "sin significancia"', () => {
     const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
     expect(run.metrics.all.n).toBeLessThan(30);
-    expect(renderSingle(run)).toContain('sin significancia');
+    expect(renderSingle(run, protocol)).toContain('sin significancia');
+  });
+});
+
+describe('protocolo de validación (TB-29)', () => {
+  it('el JSON del estudio cuenta las variantes y trae la significancia de cada validación', () => {
+    const json = studyJson(study, metaFor(defaults));
+    expect(asRecord(json['variants'])).toEqual({ overlappingPeriod: { grid: 7, dca: 8 }, minTStatistic: 3, powerZ: 0.84 });
+    const significance = asRecord(json['significance']);
+    expect(Object.keys(significance)).toEqual(['dca', 'grid', 'combined']);
+    const dca = asRecord(significance['dca']);
+    expect(dca).toMatchObject({ minTStatistic: 3 });
+    // el fixture da menos de 30 operaciones: aunque el t fuera alto, no es concluyente
+    expect(dca['n']).toBeLessThan(protocol.minTrades);
+    expect(dca['conclusion']).toBe('no concluyente');
+  });
+
+  it('el JSON de una corrida suelta lleva su significancia', () => {
+    const run = runSingle(data, request, defaults, 'fixed');
+    const json = singleJson(run, metaFor(defaults, 'single'));
+    expect(asRecord(json['significance'])).toHaveProperty('t');
+    expect(json['variants']).toBeDefined();
+  });
+
+  it('la consola muestra las variantes, la regla t > 3 y "no concluyente" si no se llega al umbral', () => {
+    const text = renderStudy(study, protocol);
+    expect(text).toContain('== Significancia (validación) ==');
+    expect(text).toContain('grid 7, dca 8');
+    expect(text).toContain(`Ventaja real solo con t > 3, al menos ${protocol.minTrades} operaciones y las necesarias según la fórmula`);
+    expect(text).toContain('El papel prueba la ejecución, no la ventaja');
+    const strict = { ...protocol, validation: { ...protocol.validation, minTStatistic: 1000 } };
+    expect(renderSingle(runSingle(data, request, defaults, 'fixed'), strict)).toContain('no concluyente');
+  });
+});
+
+describe('protocolo de validación con pocas operaciones (TB-29)', () => {
+  it('con menos operaciones que el mínimo la consola no dice "ventaja real" aunque el t sea alto', () => {
+    const run = runSingle(data, request, defaults, 'fixed');
+    const text = renderSingle(run, { ...protocol, minTrades: run.metrics.all.n + 1, validation: { ...protocol.validation, minTStatistic: 0.001 } });
+    expect(text).toContain('no concluyente');
+    expect(text).not.toContain('ventaja real (t');
+  });
+});
+
+describe('protocolo de validación con ventaja alta (TB-29)', () => {
+  // 40 operaciones con resultados 1, 2, 3, 4, 5 repetidos en R (riesgo 1): media 3, desvío 1,4322, t = 13,25 > 3; faltan ceil(14,7456 · 2,0513 / 9) = 4.
+  const dca = study.validation.dca;
+  if (dca === undefined) throw new Error('se esperaba la validación de dca');
+  const template = dca.base.trades[0];
+  if (template === undefined) throw new Error('se esperaba al menos una operación');
+  const trades = Array.from({ length: 40 }, (_, i) => ({ ...template, id: `x${i}`, riskUsdt: 1, netPnlUsdt: (i % 5) + 1 }));
+  const edited = { ...study, validation: { ...study.validation, dca: { ...dca, base: { ...dca.base, trades } } } };
+  const dcaJson = (p: Protocol): Record<string, unknown> => asRecord(asRecord(studyJson(edited, { ...metaFor(defaults), protocol: p })['significance'])['dca']);
+
+  it('el JSON dice "ventaja real" con t 13,25 y 4 operaciones necesarias', () => {
+    const s = dcaJson(protocol);
+    expect(s['conclusion']).toBe('ventaja real (t por encima del umbral)');
+    expect(s['n']).toBe(40);
+    expect(s['meanR']).toBe(3);
+    expect(s['t']).toBeCloseTo(13.248, 2);
+    expect(s['tradesNeeded']).toBe(4);
+  });
+
+  it('la consola muestra la fila de dca con t 13.25 y "ventaja real", sin NaN', () => {
+    const text = renderStudy(edited, protocol);
+    const row = text.split('\n').find((line) => line.startsWith('dca') && line.includes('13.25'));
+    expect(row).toBeDefined();
+    expect(row).toContain('ventaja real');
+    expect(row).not.toContain('no concluyente');
+    expect(text).not.toMatch(/NaN|undefined|Infinity/);
+  });
+
+  it('con t por debajo del umbral, o con menos operaciones que el mínimo, no es ventaja real', () => {
+    expect(dcaJson({ ...protocol, validation: { ...protocol.validation, minTStatistic: 13.3 } })['conclusion']).toBe('no concluyente');
+    expect(dcaJson({ ...protocol, minTrades: 41 })['conclusion']).toBe('no concluyente');
+  });
+
+  it('sin operaciones el informe no muestra NaN y dice "no concluyente" con "-"', () => {
+    const empty = { ...edited, validation: { ...edited.validation, dca: { ...dca, base: { ...dca.base, trades: [] } } } };
+    const s = asRecord(asRecord(studyJson(empty, metaFor(defaults))['significance'])['dca']);
+    expect(s).toMatchObject({ n: 0, t: null, tradesNeeded: null, conclusion: 'no concluyente' });
+    expect(renderStudy(empty, protocol)).not.toMatch(/NaN|undefined|Infinity/);
   });
 });
