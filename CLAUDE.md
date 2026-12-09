@@ -55,7 +55,7 @@ Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por se
 - Suite completa: `pnpm test` (es `vitest run --reporter=dot`, sin watch)
 - Typecheck: `pnpm typecheck` (es `tsc --noEmit --incremental`)
 - Lint de archivos: `pnpm eslint <archivos>`; de todo: `pnpm lint`
-- Arrancar el bot: `pnpm dev` (lee `.env`; por ahora solo valida el entorno y escribe un log; el modo papel llega más adelante)
+- Arrancar el bot: `pnpm dev` (lee `.env`; se conecta a Binance, carga las velas y loguea `market_ready` y `candle_closed`; Ctrl+C lo cierra; el modo papel llega más adelante)
 - Backtest: `pnpm backtest --strategy <grid|dca> --symbol <PAR> --from <AAAA-MM-DD> --to <AAAA-MM-DD>` (se crea en TB-16)
 - Descargar histórico: `pnpm candles:sync --symbol <PAR> --interval <15m|1h|4h> --from <AAAA-MM-DD>` (se crea en TB-6; escribe en la caché local `data/candles/`, ignorada por git, no en la base)
 

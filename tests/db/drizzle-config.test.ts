@@ -9,7 +9,8 @@ function runMigrate(extra: Record<string, string>) {
   );
   return spawnSync(process.execPath, ['./node_modules/drizzle-kit/bin.cjs', 'migrate'], {
     cwd: process.cwd(),
-    env: { ...clean, ...extra },
+    // DOTENV_CONFIG_PATH a un archivo inexistente: drizzle-kit carga dotenv/config y, sin esto, releería el .env real (y migraría contra Neon).
+    env: { ...clean, DOTENV_CONFIG_PATH: '/nonexistent/.env', ...extra },
     encoding: 'utf8',
     timeout: 60_000,
   });
