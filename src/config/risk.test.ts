@@ -10,6 +10,17 @@ describe('parseRiskConfig', () => {
       takerFeeRate: 0.0005,
       maintenanceMarginRate: 0.01,
       minLiqToStopRatio: 2,
+      slippageRate: 0.0005,
+      minRewardRisk: 2,
+      maxWorstCaseLossPct: 0.05,
+      maxOpenBotsBelowThreshold: 1,
+      maxOpenBotsAboveThreshold: 2,
+      openBotsCapitalThreshold: 50,
+      maxConsecutiveLossesPerDay: 2,
+      stageDrawdownPause: 0.3,
+      maxCostToProfitRatio: 0.2,
+      gridFundingSideFraction: 0.5,
+      fundingPeriodsEstimate: 3,
     });
     expect(parseRiskConfig({})).toEqual(defaultRiskConfig);
   });
@@ -23,6 +34,18 @@ describe('parseRiskConfig', () => {
       parseRiskConfig({ riskPerTrade: 0.05, maxLeverage: 5, minLiqToStopRatio: 2, maintenanceMarginRate: 0.5 }),
     ).toMatchObject({ riskPerTrade: 0.05, maxLeverage: 5, minLiqToStopRatio: 2, maintenanceMarginRate: 0.5 });
     expect(parseRiskConfig({ maxLeverage: 1 }).maxLeverage).toBe(1);
+  });
+
+  it('acepta los bordes válidos de TB-12: minRewardRisk 1, maxWorstCaseLossPct 0.05, stageDrawdownPause 0.3, slippageRate 0 y 0.01', () => {
+    expect(
+      parseRiskConfig({ minRewardRisk: 1, maxWorstCaseLossPct: 0.05, stageDrawdownPause: 0.3, slippageRate: 0 }),
+    ).toMatchObject({ minRewardRisk: 1, maxWorstCaseLossPct: 0.05, stageDrawdownPause: 0.3, slippageRate: 0 });
+    expect(parseRiskConfig({ slippageRate: 0.01 }).slippageRate).toBe(0.01);
+  });
+
+  it('acepta gridFundingSideFraction 1 (el máximo) y 0.25', () => {
+    expect(parseRiskConfig({ gridFundingSideFraction: 1 }).gridFundingSideFraction).toBe(1);
+    expect(parseRiskConfig({ gridFundingSideFraction: 0.25 }).gridFundingSideFraction).toBe(0.25);
   });
 
   it('rechaza una clave desconocida nombrándola', () => {
@@ -46,6 +69,23 @@ describe('parseRiskConfig', () => {
     ['fee negativa', { takerFeeRate: -0.001 }, /takerFeeRate/],
     ['minLiqToStopRatio 0', { minLiqToStopRatio: 0 }, /minLiqToStopRatio/],
     ['riskPerTrade NaN', { riskPerTrade: Number.NaN }, /riskPerTrade/],
+    ['minRewardRisk 0.99 (bajo el tope de 1)', { minRewardRisk: 0.99 }, /minRewardRisk/],
+    ['minRewardRisk 0', { minRewardRisk: 0 }, /minRewardRisk/],
+    ['maxWorstCaseLossPct 0.0501 (sobre el tope de 5%)', { maxWorstCaseLossPct: 0.0501 }, /maxWorstCaseLossPct/],
+    ['maxWorstCaseLossPct 0', { maxWorstCaseLossPct: 0 }, /maxWorstCaseLossPct/],
+    ['stageDrawdownPause 0.31 (sobre el tope de 30%)', { stageDrawdownPause: 0.31 }, /stageDrawdownPause/],
+    ['stageDrawdownPause 0', { stageDrawdownPause: 0 }, /stageDrawdownPause/],
+    ['slippageRate negativo', { slippageRate: -0.0001 }, /slippageRate/],
+    ['slippageRate 0.011 (sobre el máximo de 1%)', { slippageRate: 0.011 }, /slippageRate/],
+    ['makerFeeRate ya no es parte de la configuración de riesgo', { makerFeeRate: 0.0002 }, /makerFeeRate/],
+    ['gridFundingSideFraction 0', { gridFundingSideFraction: 0 }, /gridFundingSideFraction/],
+    ['gridFundingSideFraction negativa', { gridFundingSideFraction: -0.5 }, /gridFundingSideFraction/],
+    ['gridFundingSideFraction 1.01 (sobre el máximo de 1)', { gridFundingSideFraction: 1.01 }, /gridFundingSideFraction/],
+    ['maxCostToProfitRatio 1.1', { maxCostToProfitRatio: 1.1 }, /maxCostToProfitRatio/],
+    ['maxOpenBotsBelowThreshold 0', { maxOpenBotsBelowThreshold: 0 }, /maxOpenBotsBelowThreshold/],
+    ['maxConsecutiveLossesPerDay 1.5', { maxConsecutiveLossesPerDay: 1.5 }, /maxConsecutiveLossesPerDay/],
+    ['openBotsCapitalThreshold 0', { openBotsCapitalThreshold: 0 }, /openBotsCapitalThreshold/],
+    ['fundingPeriodsEstimate 0', { fundingPeriodsEstimate: 0 }, /fundingPeriodsEstimate/],
   ])('rechaza %s', (_nombre, source, mensaje) => {
     expect(() => parseRiskConfig(source)).toThrow(mensaje);
   });

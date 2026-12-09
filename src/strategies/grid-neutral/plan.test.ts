@@ -83,8 +83,9 @@ describe('planGridNeutral: ejemplo resuelto a mano', () => {
       gridStep: 1,
       quantityPerGrid: 0.04,
     });
-    // Peor caso corto: q 0,16 con entrada 150,5 y stop 156: 0,16 * (5,5 + 0,0005 * 306,5) = 0,9045.
-    expect(plan.maxLossUsdt).toBeCloseTo(0.9045, 3);
+    // Peor caso corto: stop top 156 con deslizamiento en contra = 156,078. Niveles 149..152, q 0,04 por orden:
+    // 0,04 * (22,312 + 0,0005 * (602 + 4 * 156,078)) = 0,91700624.
+    expect(plan.maxLossUsdt).toBeCloseTo(0.91700624, 6);
     expect(plan.context.atr).toBeCloseTo(4, 9);
     expect(plan.context.adx).toBe(15);
     expect(plan.context.rangeWidth).toBeCloseTo(4 / 150, 9);
@@ -420,12 +421,14 @@ function binanceQuantity(plan: GridPlan, coef: number, stepSize: number, count: 
 }
 
 /** Pérdida máxima orden por orden con niveles redondeados: largo niveles 0..N-1 contra stop bottom, corto 1..N contra stop top. */
-function recomputedMaxLoss(plan: GridPlan, tick = sol.tickSize): number {
+function recomputedMaxLoss(plan: GridPlan, tick = sol.tickSize, slippage = defaultRiskConfig.slippageRate): number {
   const fee = defaultRiskConfig.takerFeeRate;
   const levels = levelsOf(plan, tick);
+  const stopBottom = plan.stopBottomPrice * (1 - slippage);
+  const stopTop = plan.stopTopPrice * (1 + slippage);
   const loss = (list: number[], stop: number) =>
     list.reduce((t, l) => t + plan.quantityPerGrid * (Math.abs(l - stop) + fee * (l + stop)), 0);
-  return Math.max(loss(levels.slice(0, -1), plan.stopBottomPrice), loss(levels.slice(1), plan.stopTopPrice));
+  return Math.max(loss(levels.slice(0, -1), stopBottom), loss(levels.slice(1), stopTop));
 }
 
 /** Velas con rango 140-150 y ATR ~9 (caso de QA). */

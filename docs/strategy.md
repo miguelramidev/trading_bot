@@ -31,12 +31,12 @@ Para no saltar de un régimen a otro con cada vela, un cambio se confirma recié
 - **Rango:** máximo y mínimo de las últimas 40 velas de 4h cerradas (configurable de 30 a 50), redondeados hacia afuera al `tickSize`.
 - **Stop:** 1 ATR(14) de 4h por fuera de cada extremo del rango (stop bottom y stop top).
 - **Grillas:** son intervalos (N grillas = N+1 niveles), de 4 a 50. Se elige la mayor cantidad que respete una separación mínima de 0,40% medida contra el techo, **después de redondear los niveles al tick**. Si las grillas quedan muy juntas al redondear al tick, la orden más chica no llega al mínimo del par o la ganancia por grilla no alcanza, se prueba con una grilla menos, hasta el mínimo; los demás rechazos (apalancamiento, liquidación, datos inválidos) cortan la búsqueda y se devuelven con su motivo, igual que si ninguna cantidad sirve.
-- **Peor caso** (todas las órdenes de un lado llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula orden por orden con los niveles ya redondeados.
+- **Peor caso** (todas las órdenes de un lado llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula orden por orden con los niveles ya redondeados. El stop se cuenta con deslizamiento de 0,05% en contra (`slippageRate`); las órdenes de la grilla son límite y no lo llevan.
 - **Apalancamiento:** el mínimo que haga falta, hasta 5x (TB-11), con la liquidación al menos 2 veces más lejos que el stop.
 - **Inversión:** no es el capital. El plan da la inversión que hay que cargar en Binance, calculada para que la cantidad por orden que deduce Binance (con N o N+1 niveles, y coeficiente 0,8 o 1) nunca supere la del plan. `expectedQuantityPerOrder` es la cantidad máxima: la app puede mostrar menos.
 - **Ganancia por grilla:** se informa como rango, mínimo (contra el techo) y máximo (contra el piso), con comisión maker. La mínima tiene que superar 2 veces la comisión; si no, se rechaza con `low_profit` (las grillas quedan muy juntas).
 
-**Ejemplo** (valores del test de `plan.test.ts`): capital $20 en SOL, rango 148–152 → 4 grillas, 2x, inversión $11,96, pérdida máxima ≈ $0,90 (el tope del 5% es $1).
+**Ejemplo** (valores del test de `plan.test.ts`): capital $20 en SOL, rango 148–152 → 4 grillas, 2x, inversión $11,96, pérdida máxima ≈ $0,92 con deslizamiento (el tope del 5% es $1).
 
 **Pendiente de confirmar en la app:** la fórmula exacta con la que Binance deduce la cantidad por orden.
 
@@ -62,16 +62,17 @@ Para no saltar de un régimen a otro con cada vela, un cambio se confirma recié
 - **Margen:** la DCA 1 vale 1,5 × la base y cada siguiente, 1,5 × la anterior. El multiplicador va sobre el **margen en USDT**, como lo hace Binance. Tope duro 1,5: **nunca 2x**, eso es martingala.
 - **Stop loss obligatorio:** el más lejano entre la EMA50 de 4h y el mínimo (long) o máximo (short) de las últimas 10 velas de 4h. Se rechaza si queda a menos de (última orden + 0,5 ATR) de la entrada, porque esa orden no se llenaría antes del stop. Se carga en Binance como **% desde la base**.
 - **Take profit: 1,5% sobre el precio promedio**, no un precio fijo: cada orden que se llena mejora el promedio y acerca el objetivo. El definitivo sale del backtest (comparar 1%, 1,5%, 2% y 3%). Que el TP se mida sobre el precio promedio sale de la fórmula oficial de Binance y falta verlo en la pantalla de la app.
+  - Pendiente de confirmar en la app: si el TP sale como orden límite (maker). Hasta entonces `risk/` cuenta su comisión como taker.
   - Ojo: % de precio no es % de ROI. El ROI depende del apalancamiento de cada plan: con 2x, un 1,5% de precio es ~3% de ROI (con 5x, ~7,5%).
 - **Apalancamiento:** el mínimo necesario, hasta 5x (ver TB-11 en `docs/risk-and-goals.md`).
-- **Peor caso** (todas las órdenes llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula con lo que arma Binance desde los campos que se cargan (márgenes redondeados a 2 decimales, cantidades truncadas al `stepSize`). Cada orden tiene que cumplir `minQty` y `minNotional` del par. Si no hay una cantidad de órdenes que lo cumpla, se rechaza.
+- **Peor caso** (todas las órdenes llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula con lo que arma Binance desde los campos que se cargan (márgenes redondeados a 2 decimales, cantidades truncadas al `stepSize`). La base a mercado y el stop se cuentan con deslizamiento de 0,05% en contra (`slippageRate`). Cada orden tiene que cumplir `minQty` y `minNotional` del par. Si no hay una cantidad de órdenes que lo cumpla, se rechaza.
 - **Redondeo:** la desviación y el Stop Loss % se escriben con 2 decimales de porcentaje (`fieldPctDecimals` = 4 decimales de fracción, 0.0296 = 2,96%). El stop se redondea hacia adentro (el % baja) y todo se calcula desde esos valores ya redondeados.
 
 **Velas:** se rechazan las que tienen valores no finitos o incoherentes, las desordenadas o con un intervalo distinto, las desalineadas (1h a la hora, 4h a 00/04/08/12/16/20 UTC), la 4h que termina después de la última 1h (miraría el futuro) y la 4h vieja (que no es la última cerrada). Hacen falta al menos 200 velas de 1h y 60 de 4h.
 
 **Recomendar cerrar cuando:** el régimen confirmado pasa a lateral, o a la tendencia contraria al lado (long con bajista, short con alcista), o el ADX(14) de 4h baja de 20. Con régimen dudoso no se cierra por régimen.
 
-**Ejemplo (capital $20, SOLUSDT, long):** entrada 151,59 y stop 147,10 (el crudo es 147,09; el Stop Loss % sale 2,96% hacia adentro). El ATR de 1h es ~0,64. El asesor arma 2 órdenes DCA con apalancamiento 2x, y el peor caso es de ~0,99 USDT (el tope es 1, el 5% de $20). Con $200 el mismo escenario da 5 órdenes DCA.
+**Ejemplo (capital $20, SOLUSDT, long):** entrada 151,59 y stop 147,10 (el crudo es 147,09; el Stop Loss % sale 2,96% hacia adentro). El ATR de 1h es ~0,64. El asesor arma 2 órdenes DCA con apalancamiento 2x, y el peor caso es de ~0,98 USDT con deslizamiento (el tope es 1, el 5% de $20). Con $200 el mismo escenario da 5 órdenes DCA.
 
 **Pendiente de confirmar en la app de Binance:** cuántos decimales acepta cada campo, si el TP es % de precio, si el Stop Loss % se mide desde la base, el mínimo por orden y cómo redondea el stop.
 
