@@ -13,12 +13,14 @@ Qué hay en cada carpeta y dónde vive cada cosa. Para buscar un nombre puntual,
 | `src/config/market.ts` | Parámetros de Binance y de las velas (pares, temporalidades, historia, URLs, tiempos, límites de peso, reloj), validados con Zod y con su valor por defecto | `src/config/market.ts` |
 | `src/config/candle-cache.ts` | Ruta de la caché de velas (`dbPath`) y velas por pedido al descargar (`pageSize`), validadas con Zod | `src/config/candle-cache.ts` |
 | `src/config/risk.ts` | Parámetros de tamaño y apalancamiento (riesgo por operación, apalancamiento máximo, comisión taker, margen de mantenimiento, distancia mínima a la liquidación), validados con Zod, con topes duros | `src/config/risk.ts` |
+| `src/config/grid.ts` | Parámetros del Futures Grid neutral (rango, grillas, separación mínima, funding máximo, stops, presupuesto del peor caso, comisión maker, ADX de cierre), validados con Zod y con su valor por defecto | `src/config/grid.ts` |
 | `src/commands/` | Comandos de consola: `candles-sync.ts` (`pnpm candles:sync`) y `candles-sync-args.ts` (lectura de sus argumentos) | `src/commands/candles-sync.ts` |
 | `src/exchange/` | Adaptador de Binance detrás de `ExchangeAdapter`: `rest.ts` (REST con el SDK, reintentos), `weight-gate.ts` (control de peso y bans), `clock.ts` (reloj del servidor), `kline-stream.ts` (websocket con `ws`), `binance-adapter.ts` (arma todo), `types.ts` | `src/exchange/index.ts` |
 | `src/market/` | Velas en memoria (`candle-store.ts`) y feed de mercado (`feed.ts`: arranque, relleno de huecos, reconexión); caché local de velas en SQLite (`candle-cache.ts`: esquema, `loadCandles`) y su descarga (`candle-sync.ts`) | `src/market/index.ts` |
 | `src/indicators/` | Indicadores como funciones puras: `ema.ts`, `atr.ts`, `adx.ts`, `rsi.ts`, `bollinger.ts`; devuelven NaN donde no hay datos. `guards.ts`: `at` y `assertPeriod`. Se importan desde `index.ts` | `src/indicators/index.ts` |
 | `src/regime/` | Detector de régimen: `detectRegime` (velas a lecturas de régimen) y `classify` (valores de indicadores a un régimen), en `detector.ts` | `src/regime/index.ts` |
 | `src/risk/` | Tamaño de posición y apalancamiento según el stop: `calculatePositionSize` en `position-size.ts` (función pura; rechaza con código y motivo) | `src/risk/index.ts` |
+| `src/strategies/grid-neutral/` | Asesor del Futures Grid neutral: `planGridNeutral` (`plan.ts`: rango, grillas, inversión, apalancamiento, stops; devuelve plan o rechazo con código) y `shouldCloseGrid` (`close.ts`: cuándo recomendar cerrar). Funciones puras | `src/strategies/grid-neutral/index.ts` |
 | `src/db/` | Esquema de Drizzle (todavía sin tablas), migraciones, cliente de base (`client.ts`: `createDb`, `classifyDbError`, `checkMigrations`); `check.ts` (`pnpm db:check`) y `main-guard.ts` (guard de los comandos `:main`) | `src/db/client.ts` |
 | `tests/helpers/` | Helpers de tests; `db.ts`: `createTestDb()` con PGlite en memoria y las migraciones reales; `fake-exchange.ts` (adaptador falso), `fake-ws-server.ts` (servidor websocket local), `fake-binance-module.ts` y `fake-binance-register.ts` (reemplazan el SDK de Binance en los tests) | `tests/helpers/db.ts` |
 | `tests/fixtures/binance/` | Respuestas guardadas de Binance: `exchangeInfo.json`, `klines-SOLUSDT-4h.json`, `premiumIndex.json` | `tests/fixtures/binance/` |
@@ -38,7 +40,7 @@ Las carpetas que faltan se crean en el ticket que las necesita, dentro de `src/`
 - **Velas en memoria y caché local de velas:** `src/market/` (existe; la caché vive en `data/candles/`).
 - **Indicadores (funciones puras):** `src/indicators/` (existe).
 - **Detector de régimen:** `src/regime/` (existe; umbrales en `src/config/regime.ts`).
-- **Estrategias grid-neutral y dca:** `src/strategies/`.
+- **Estrategias grid-neutral y dca:** `src/strategies/` (`grid-neutral/` existe; parámetros en `src/config/grid.ts`).
 - **Reglas de riesgo:** `src/risk/` (existe; parámetros en `src/config/risk.ts`; las reglas de rechazo de TB-12 van acá).
 - **Armado de señales:** `src/signals/`.
 - **Bot de Telegram:** `src/notifier/`.
