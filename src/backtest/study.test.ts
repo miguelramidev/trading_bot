@@ -1,14 +1,19 @@
 // Prueba el estudio del backtest (TB-16, parte 7): la meseta (`choosePlateau`), el corte 70/30 (`splitPeriod`), los costos (`costsOf`),
 // la corrida suelta (`runSingle`) y el estudio completo (`runStudy`: corridas de optimización, validación única con costos ×2, escalera,
 // aprobación). Los datos son velas sintéticas armadas a mano (tests/helpers/backtest-scenarios.ts); sin red ni base ni reloj.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cycleBars, symbolDataFrom1h, T0, type Cycle } from '../../tests/helpers/backtest-scenarios.js';
+import { computeMetrics } from '../metrics/index.js';
 import { defaultBacktestConfig, parseBacktestConfig } from '../config/backtest.js';
+import { defaultBreakoutConfig } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig, parseGridConfig } from '../config/grid.js';
 import { defaultRiskConfig, parseRiskConfig } from '../config/risk.js';
 import type { BacktestData } from './data.js';
+import type { BacktestTrade } from './engine.js';
 import { choosePlateau, costsOf, runSingle, runStudy, splitPeriod, type StudyConfigs, type StudyRequest } from './study.js';
+import { runBacktest } from './engine.js';
+import { countVariants, variantRecordOf } from './variants.js';
 
 const DAY = 86_400_000;
 const SYMBOL = 'SOLUSDT';
@@ -16,6 +21,12 @@ const SYMBOL = 'SOLUSDT';
 function rows(spec: readonly [value: number, n: number, expectancyUsdt: number][]): { value: number; n: number; expectancyUsdt: number }[] {
   return spec.map(([value, n, expectancyUsdt]) => ({ value, n, expectancyUsdt }));
 }
+
+// Envuelve el motor para contar sus corridas sin cambiar lo que hace.
+vi.mock('./engine.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./engine.js')>();
+  return { ...original, runBacktest: vi.fn(original.runBacktest) };
+});
 
 describe('choosePlateau', () => {
   it('prefiere un valor con buenos vecinos antes que un pico aislado', () => {
@@ -166,7 +177,7 @@ function dataFor(cycles: readonly Cycle[]): { data: BacktestData; days: number }
   return { data: { [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) }, days: Math.floor(bars.length / 24) };
 }
 
-const baseConfigs: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
+const baseConfigs: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, breakout: defaultBreakoutConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
 const requestFor = (days: number, strategies: StudyRequest['strategies'] = ['dca', 'grid']): StudyRequest => ({
   strategies,
   symbols: [SYMBOL],
@@ -452,5 +463,507 @@ describe('runStudy: aprobación', () => {
     const val = result.validation.grid?.base.metrics.all;
     expect(val?.expectancyUsdt).toBeLessThanOrEqual(0);
     expect(result.approval.grid).toMatchObject({ expectancyPositive: false, pass: false });
+  });
+});
+
+describe('runStudy: breakout (TB-34)', () => {
+  const breakoutRequest = requestFor(scenario.days, ['breakout']);
+  const lenient = { ...baseConfigs, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
+  const result = runStudy(scenario.data, breakoutRequest, lenient);
+  const split = splitPeriod({ from: breakoutRequest.from, to: breakoutRequest.to }, 0.7);
+
+  it('sin candidatos: una sola corrida en el tramo de optimización con la temporalidad de la config, y no aparece nada de DCA ni Grid', () => {
+    expect(result.optimization.breakout?.timeframe).toBe('4h');
+    expect(result.optimization.breakout?.run.period).toEqual(split.optimization);
+    expect(result.optimization.breakout?.run.params.strategies).toEqual(['breakout']);
+    expect(result.optimization.breakout?.run.metrics.all.n).toBeGreaterThan(0);
+    expect(result.optimization.dca).toEqual([]);
+    expect(result.optimization.grid).toEqual([]);
+    expect(result.validation.dca).toBeUndefined();
+    expect(result.validation.combined).toBeUndefined();
+    expect(result.approval.dca).toBeUndefined();
+  });
+
+  it('valida con costos normales y x2 en el tramo de validación, con más comisiones en x2', () => {
+    const pair = result.validation.breakout;
+    expect(pair?.base.period).toEqual(split.validation);
+    expect(pair?.costsX2.period).toEqual(split.validation);
+    expect(pair?.base.trades.every((t) => t.strategy === 'breakout')).toBe(true);
+    expect(pair?.costsX2.metrics.all.feesUsdt).toBeGreaterThan(pair?.base.metrics.all.feesUsdt ?? Number.POSITIVE_INFINITY);
+  });
+
+  it('la aprobación suma las operaciones de los dos tramos y aplica los criterios de siempre', () => {
+    const approval = result.approval.breakout;
+    const optimizationN = result.optimization.breakout?.run.metrics.all.n ?? 0;
+    const validationN = result.validation.breakout?.base.metrics.all.n ?? 0;
+    expect(approval?.trades).toBe(optimizationN + validationN);
+    expect(approval?.expectancyPositive).toBe((result.validation.breakout?.base.metrics.all.expectancyUsdt ?? 0) > 0);
+    expect(approval?.minTrades).toBe(true);
+    expect(runStudy(scenario.data, breakoutRequest, baseConfigs).approval.breakout?.minTrades).toBe(false);
+  });
+
+  it('el detalle cuenta las salidas, las pérdidas mayores que 1R y las órdenes límite', () => {
+    const run = result.validation.breakout?.base;
+    const detail = run?.breakoutDetail;
+    expect(Object.values(detail?.byExitReason ?? {}).reduce((a, b) => a + b, 0)).toBe(run?.trades.length);
+    expect(detail?.orders).toEqual(run?.dataNotes.breakoutOrders);
+    expect(detail?.orders.placed).toBeGreaterThanOrEqual(detail?.orders.filled ?? Number.POSITIVE_INFINITY);
+    expect(result.ladder.breakoutDetail).toBeDefined();
+  });
+
+  it('la corrida suelta con breakout trae el detalle y los costos x2; sin breakout no hay detalle', () => {
+    const single = runSingle(scenario.data, breakoutRequest, baseConfigs, 'fixed');
+    expect(single.breakoutDetail?.orders.placed).toBeGreaterThan(0);
+    expect(single.costsX2.breakoutDetail).toBeDefined();
+    expect(runSingle(scenario.data, requestFor(scenario.days, ['dca']), baseConfigs, 'fixed').breakoutDetail).toBeUndefined();
+  });
+
+  it('con DCA y breakout suma la corrida combinada de la validación y la escalera con las dos', () => {
+    const both = runStudy(scenario.data, requestFor(scenario.days, ['dca', 'breakout']), baseConfigs);
+    expect(both.validation.combined?.params.strategies).toEqual(['dca', 'breakout']);
+    expect(both.ladder.params.strategies).toEqual(['dca', 'breakout']);
+    expect(both.optimization.dca).toHaveLength(4);
+    expect(both.approval.dca).toBeDefined();
+    expect(both.approval.breakout).toBeDefined();
+  });
+
+  it('la temporalidad sale de la config: con 1d la fila lo dice', () => {
+    const daily = runStudy(scenario.data, breakoutRequest, { ...baseConfigs, breakout: { ...defaultBreakoutConfig, timeframe: '1d' } });
+    expect(daily.optimization.breakout?.timeframe).toBe('1d');
+  });
+
+  it('el DCA da lo mismo con el breakout en la config o sin pedirlo', () => {
+    const alone = runStudy(scenario.data, requestFor(scenario.days, ['dca']), baseConfigs);
+    expect(alone.validation.dca).toEqual(runStudy(scenario.data, requestFor(scenario.days, ['dca']), { ...baseConfigs, breakout: { ...defaultBreakoutConfig, timeframe: '1d' } }).validation.dca);
+    expect(alone.optimization.breakout).toBeUndefined();
+    expect(alone.validation.breakout).toBeUndefined();
+  });
+});
+
+// --- Breakout en el estudio: 1d con operaciones, estrategias combinadas, órdenes canceladas y aprobación con muchas operaciones (TB-34, parte 2) ---
+
+/** Velas de 1h de `cycles` con las de 1d armadas de ellas (así el precio de la entrada diaria es el mismo que ve el 1h) y 40 días de subida antes de `T0`. */
+function dailyScenario(cycles: readonly Cycle[]): { data: BacktestData; days: number } {
+  const bars = cycleBars(cycles);
+  const days = Math.floor(bars.length / 24);
+  const pre = 40;
+  const candle = (openTime: number, open: number, high: number, low: number, close: number) => ({
+    symbol: SYMBOL, interval: '1d' as const, openTime, closeTime: openTime + DAY - 1, open, high, low, close, volume: 1, quoteVolume: 1, trades: 1,
+  });
+  const history = Array.from({ length: pre }, (_, i) => {
+    const level = 100 - (pre - i) * 0.5;
+    return candle(T0 - (pre - i) * DAY, level, level + 0.1, level - 0.1, level);
+  });
+  const aggregated = Array.from({ length: days }, (_, d) => {
+    const day = bars.slice(d * 24, d * 24 + 24);
+    return candle(T0 + d * DAY, day[0]?.open ?? 0, Math.max(...day.map((b) => b.high)), Math.min(...day.map((b) => b.low)), day[23]?.close ?? 0);
+  });
+  return { data: { [SYMBOL]: symbolDataFrom1h(SYMBOL, bars, [], [...history, ...aggregated]) }, days };
+}
+
+const DAILY_BREAKOUT = { ...defaultBreakoutConfig, timeframe: '1d' as const, channelCandles: 5, atrWarmupCandles: 14 };
+const sum = (values: Iterable<number>): number => [...values].reduce((a, b) => a + b, 0);
+
+/** Cada orden límite puesta termina llena, vencida o cancelada porque la vela abrió en el stop: nada se pierde ni se cuenta dos veces. */
+function expectOrdersBalanced(run: { breakoutDetail?: { orders: { placed: number; filled: number; expired: number; cancelledGap: number } } }): void {
+  const orders = run.breakoutDetail?.orders;
+  expect(orders).toBeDefined();
+  expect(orders?.placed).toBe((orders?.filled ?? -1) + (orders?.expired ?? -1) + (orders?.cancelledGap ?? -1));
+}
+
+describe('runStudy: breakout en 1d con operaciones (TB-34)', () => {
+  const daily = dailyScenario(cyclesFor(40));
+  const configs = { ...baseConfigs, breakout: DAILY_BREAKOUT };
+  const result = runStudy(daily.data, requestFor(daily.days, ['breakout']), configs);
+  const split = splitPeriod({ from: T0, to: T0 + daily.days * DAY }, 0.7);
+
+  it('hay operaciones de breakout en los dos tramos y la fila dice 1d', () => {
+    expect(result.optimization.breakout?.timeframe).toBe('1d');
+    expect(result.optimization.breakout?.run.period).toEqual(split.optimization);
+    expect(result.optimization.breakout?.run.metrics.all.n).toBeGreaterThan(0);
+    expect(result.validation.breakout?.base.metrics.all.n).toBeGreaterThan(0);
+    expect(result.validation.breakout?.base.period).toEqual(split.validation);
+    for (const trade of result.validation.breakout?.base.trades ?? []) {
+      expect(trade.strategy).toBe('breakout');
+      expect(trade.openedAt).toBeGreaterThanOrEqual(split.validation.from);
+      expect(trade.closedAt).toBeLessThanOrEqual(split.validation.to);
+    }
+  });
+
+  it('la optimización no ve el tramo de validación', () => {
+    for (const trade of result.optimization.breakout?.run.trades ?? []) expect(trade.closedAt).toBeLessThanOrEqual(split.optimization.to);
+  });
+
+  it('el detalle cuenta cada operación una vez por motivo de salida y las órdenes cierran la cuenta', () => {
+    const runs = [result.optimization.breakout?.run, result.validation.breakout?.base, result.validation.breakout?.costsX2, result.ladder];
+    for (const run of runs) {
+      expect(sum(Object.values(run?.breakoutDetail?.byExitReason ?? {}))).toBe(run?.trades.length);
+      expect(run?.breakoutDetail?.orders.filled).toBe(run?.trades.length);
+      expect(run?.breakoutDetail?.lossOverPlanned).toBeLessThanOrEqual(run?.trades.length ?? -1);
+      expectOrdersBalanced(run ?? {});
+    }
+  });
+
+  it('con costos x2 salen las mismas operaciones con más comisiones', () => {
+    const pair = result.validation.breakout;
+    expect(pair?.costsX2.trades.map((t) => t.openedAt)).toEqual(pair?.base.trades.map((t) => t.openedAt));
+    expect(pair?.costsX2.metrics.all.feesUsdt).toBeGreaterThan(pair?.base.metrics.all.feesUsdt ?? Number.POSITIVE_INFINITY);
+  });
+
+  it('con pocas operaciones no aprueba por el mínimo, y las operaciones de la aprobación son las de los dos tramos', () => {
+    const total = (result.optimization.breakout?.run.metrics.all.n ?? -1) + (result.validation.breakout?.base.metrics.all.n ?? -1);
+    expect(total).toBeLessThan(100);
+    expect(result.approval.breakout).toMatchObject({ trades: total, minTrades: false, pass: false });
+  });
+
+  it('con 1d y DCA a la vez: el DCA no cambia y suma la validación combinada', () => {
+    const both = runStudy(daily.data, requestFor(daily.days, ['dca', 'breakout']), configs);
+    const dcaAlone = runStudy(daily.data, requestFor(daily.days, ['dca']), configs);
+    expect(both.optimization.dca).toEqual(dcaAlone.optimization.dca);
+    expect(both.validation.dca).toEqual(dcaAlone.validation.dca);
+    expect(both.validation.breakout).toEqual(result.validation.breakout);
+    expect(both.validation.combined?.params.strategies).toEqual(['dca', 'breakout']);
+  });
+});
+
+describe('runStudy: combinaciones con breakout (TB-34)', () => {
+  const lenient = { ...baseConfigs, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
+
+  it('con DCA, Grid y breakout trae las tres validaciones, la combinada, la escalera con las tres y tres aprobaciones', () => {
+    const all = runStudy(scenario.data, requestFor(scenario.days, ['dca', 'grid', 'breakout']), lenient);
+    expect(Object.keys(all.validation).sort()).toEqual(['breakout', 'combined', 'dca', 'grid']);
+    expect(all.validation.combined?.params.strategies).toEqual(['dca', 'grid', 'breakout']);
+    expect(all.ladder.params.strategies).toEqual(['dca', 'grid', 'breakout']);
+    expect(Object.keys(all.approval).sort()).toEqual(['breakout', 'dca', 'grid']);
+    expect(all.ladder.breakoutDetail).toBeDefined();
+    expect(all.optimization.breakout?.run.params.strategies).toEqual(['breakout']);
+    expect(all.optimization.dca).toHaveLength(4);
+    expect(all.optimization.grid).toHaveLength(3);
+  });
+
+  it('el breakout, solo o con las otras, da lo mismo en su validación y en su optimización (cada estrategia corre sola)', () => {
+    const alone = runStudy(scenario.data, requestFor(scenario.days, ['breakout']), lenient);
+    const all = runStudy(scenario.data, requestFor(scenario.days, ['dca', 'grid', 'breakout']), lenient);
+    // `params` trae también el TP y el rango elegidos para las otras estrategias (no influyen en el breakout): se compara lo que mide.
+    const measured = (run: { trades: unknown; metrics: unknown; breakoutDetail?: unknown } | undefined) => ({ trades: run?.trades, metrics: run?.metrics, detail: run?.breakoutDetail });
+    expect(measured(all.validation.breakout?.base)).toEqual(measured(alone.validation.breakout?.base));
+    expect(measured(all.validation.breakout?.costsX2)).toEqual(measured(alone.validation.breakout?.costsX2));
+    expect(measured(all.optimization.breakout?.run)).toEqual(measured(alone.optimization.breakout?.run));
+    expect(all.approval.breakout).toEqual(alone.approval.breakout);
+    expect(alone.validation.breakout?.base.trades.length).toBeGreaterThan(0);
+  });
+
+  it('agregar el breakout no cambia lo que da el DCA ni el Grid', () => {
+    const without = runStudy(scenario.data, request, lenient);
+    const withBreakout = runStudy(scenario.data, requestFor(scenario.days, ['dca', 'grid', 'breakout']), lenient);
+    expect(withBreakout.optimization.dca).toEqual(without.optimization.dca);
+    expect(withBreakout.optimization.grid).toEqual(without.optimization.grid);
+    expect(withBreakout.optimization.chosen).toEqual(without.optimization.chosen);
+    expect(withBreakout.validation.dca).toEqual(without.validation.dca);
+    expect(withBreakout.validation.grid).toEqual(without.validation.grid);
+    expect(withBreakout.approval.dca).toEqual(without.approval.dca);
+    expect(withBreakout.approval.grid).toEqual(without.approval.grid);
+  });
+
+  it('sin el breakout el resultado no trae ninguna clave del breakout, aunque la config lo traiga con otra temporalidad', () => {
+    const a = runStudy(scenario.data, request, baseConfigs);
+    const b = runStudy(scenario.data, request, { ...baseConfigs, breakout: DAILY_BREAKOUT });
+    expect(b).toEqual(a);
+    expect(Object.keys(a.optimization)).not.toContain('breakout');
+    expect(Object.keys(a.validation)).not.toContain('breakout');
+    expect(Object.keys(a.approval)).not.toContain('breakout');
+    for (const run of [a.ladder, a.validation.combined, a.validation.dca?.base, a.validation.grid?.costsX2]) {
+      expect(Object.keys(run ?? {})).not.toContain('breakoutDetail');
+      expect(Object.keys(run?.dataNotes ?? {})).not.toContain('breakoutOrders');
+    }
+  });
+
+  it('con el breakout y la combinada, la combinada no tiene más operaciones de breakout que las que caben en el tramo de validación', () => {
+    const both = runStudy(scenario.data, requestFor(scenario.days, ['dca', 'breakout']), lenient);
+    const combined = both.validation.combined;
+    expect(combined?.period).toEqual(both.split.validation);
+    expect(combined?.trades.every((t) => t.strategy === 'dca' || t.strategy === 'breakout')).toBe(true);
+    expect(combined?.trades.filter((t) => t.strategy === 'breakout').length).toBeLessThanOrEqual(both.validation.breakout?.base.trades.length ?? -1);
+  });
+});
+
+describe('runStudy: órdenes canceladas del breakout dentro del estudio (TB-34)', () => {
+  // El precio se desploma a un 30% desde la vela donde se llenó la primera operación: la orden puesta en ese cierre abre más allá del stop.
+  const bars = cycleBars(cyclesFor(40));
+  const days = Math.floor(bars.length / 24);
+  const firstOpen = runStudy(scenario.data, requestFor(days, ['breakout']), baseConfigs).optimization.breakout?.run.trades[0]?.openedAt ?? 0;
+  const crashed = bars.map((b) => (b.openTime < firstOpen ? b : { ...b, open: b.open * 0.3, high: b.high * 0.3, low: b.low * 0.3, close: b.close * 0.3 }));
+  const result = runStudy({ [SYMBOL]: symbolDataFrom1h(SYMBOL, crashed) }, requestFor(days, ['breakout']), baseConfigs);
+
+  it('la corrida de optimización cuenta al menos una orden cancelada y no la cuenta como llena ni vencida', () => {
+    expect(firstOpen).toBeGreaterThan(T0);
+    const orders = result.optimization.breakout?.run.breakoutDetail?.orders;
+    expect(orders?.cancelledGap).toBeGreaterThan(0);
+    expect(orders?.placed).toBeGreaterThan(orders?.filled ?? Number.POSITIVE_INFINITY);
+    expect(orders?.filled).toBe(result.optimization.breakout?.run.trades.length);
+  });
+
+  it('en todas las corridas del estudio puestas = llenas + vencidas + canceladas por el stop', () => {
+    for (const run of [result.optimization.breakout?.run, result.validation.breakout?.base, result.validation.breakout?.costsX2, result.ladder]) {
+      expectOrdersBalanced(run ?? {});
+    }
+  });
+});
+
+describe('runStudy: aprobación del breakout con muchas operaciones (TB-34)', () => {
+  it('con más de 100 operaciones entre optimización y validación cumple el mínimo; la expectativa y el drawdown se juzgan aparte', () => {
+    const big = dataFor(cyclesFor(400));
+    const result = runStudy(big.data, requestFor(big.days, ['breakout']), baseConfigs);
+    const trades = (result.optimization.breakout?.run.metrics.all.n ?? 0) + (result.validation.breakout?.base.metrics.all.n ?? 0);
+    expect(trades).toBeGreaterThan(100);
+    expect(result.approval.breakout?.trades).toBe(trades);
+    expect(result.approval.breakout?.minTrades).toBe(true);
+    const validation = result.validation.breakout?.base.metrics.all;
+    expect(result.approval.breakout?.expectancyPositive).toBe((validation?.expectancyUsdt ?? 0) > 0);
+    // En este escenario todas las operaciones de la validación pierden: cumplir el mínimo no alcanza para aprobar.
+    expect(validation?.expectancyUsdt).toBeLessThan(0);
+    expect(result.approval.breakout?.pass).toBe(false);
+  });
+
+  it('con menos de 100 no cumple el mínimo aunque la validación gane', () => {
+    const result = runStudy(scenario.data, requestFor(scenario.days, ['breakout']), baseConfigs);
+    expect(result.approval.breakout?.trades).toBeLessThan(100);
+    expect(result.approval.breakout?.minTrades).toBe(false);
+    expect(result.approval.breakout?.pass).toBe(false);
+  });
+});
+
+describe('runStudy: breakout en todo el período (TB-34)', () => {
+  const lenient = { ...baseConfigs, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
+  const result = runStudy(scenario.data, requestFor(scenario.days, ['breakout']), lenient);
+  const full = result.breakoutFullPeriod;
+  const opt = result.optimization.breakout;
+  const val = result.validation.breakout;
+
+  it('la optimización también corre con costos x2: mismas operaciones, más comisiones', () => {
+    expect(opt?.costsX2.period).toEqual(opt?.run.period);
+    expect(opt?.costsX2.trades.map((t) => t.openedAt)).toEqual(opt?.run.trades.map((t) => t.openedAt));
+    expect(opt?.costsX2.metrics.all.feesUsdt).toBeGreaterThan(opt?.run.metrics.all.feesUsdt ?? Number.POSITIVE_INFINITY);
+  });
+
+  const single = runSingle(scenario.data, requestFor(scenario.days, ['breakout']), lenient, 'fixed');
+
+  it('todo el período es la corrida continua: n, expectativa y drawdown iguales a runSingle (la definición del DCA de referencia)', () => {
+    expect(full?.base.n).toBeGreaterThan(0);
+    expect(full?.base).toEqual({
+      n: single.metrics.all.n,
+      winRate: single.metrics.all.winRate,
+      expectancyUsdt: single.metrics.all.expectancyUsdt,
+      expectancyR: single.metrics.all.expectancyR,
+      maxDrawdownPct: single.metrics.all.maxDrawdownPct,
+    });
+    expect(full?.base.maxDrawdownPct).toBe(single.metrics.all.maxDrawdownPct);
+  });
+
+  it('con x2 también coincide con el costsX2 de runSingle, y la expectativa en R no mejora', () => {
+    const m = single.costsX2.metrics.all;
+    expect(full?.costsX2).toEqual({ n: m.n, winRate: m.winRate, expectancyUsdt: m.expectancyUsdt, expectancyR: m.expectancyR, maxDrawdownPct: m.maxDrawdownPct });
+    expect(full?.costsX2.expectancyR).toBeLessThanOrEqual(full?.base.expectancyR ?? Number.NEGATIVE_INFINITY);
+  });
+
+  it('las órdenes y las operaciones son las de la corrida continua con costos normales', () => {
+    expect(full?.orders).toEqual(single.breakoutDetail?.orders);
+    expect(full?.trades).toEqual(single.trades);
+    expect(full?.trades.length).toBe(full?.base.n);
+  });
+
+  it('la corrida continua es interna: la optimización y la validación siguen siendo las de cada tramo', () => {
+    expect(opt?.run.period).toEqual(result.split.optimization);
+    expect(val?.base.period).toEqual(result.split.validation);
+  });
+
+  it('sin breakout no hay bloque de todo el período', () => {
+    expect(runStudy(scenario.data, requestFor(scenario.days, ['dca']), baseConfigs).breakoutFullPeriod).toBeUndefined();
+  });
+});
+
+// --- TB-34, vuelta de QA: el breakout sobre todo el período (optimización más validación) ---
+
+describe('runStudy: breakoutFullPeriod en distintas combinaciones y bordes (TB-34)', () => {
+  const lenient = { ...baseConfigs, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
+  type PlainBar = { openTime: number; open: number; high: number; low: number; close: number };
+  const HOUR = 3_600_000;
+
+  /** Escalones de 4h: cada bloque cierra sobre el canal. Cada `every` bloques el siguiente abre `drop` más abajo; sube `step` por bloque. 40 días. */
+  function stairs(step: number, drop: number, every: number): { data: BacktestData; days: number } {
+    const bars: PlainBar[] = [];
+    let level = 100;
+    for (let b = 0; b < 240; b += 1) {
+      const base = b % every === every - 1 ? level - drop : level;
+      for (let h = 0; h < 4; h += 1) bars.push({ openTime: T0 + (b * 4 + h) * HOUR, open: base, high: base + 0.5, low: base - 0.1, close: base + 0.3 });
+      level = base + step;
+    }
+    return { data: { [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) }, days: 40 };
+  }
+
+  function flatBars(from: number, count: number, price: number): PlainBar[] {
+    return Array.from({ length: count }, (_, i) => ({ openTime: T0 + (from + i) * HOUR, open: price, high: price + 0.1, low: price - 0.1, close: price }));
+  }
+
+  function allFinite(value: unknown): boolean {
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (value !== null && typeof value === 'object') return Object.values(value).every(allFinite);
+    return true;
+  }
+
+  it.each([[['dca', 'breakout']], [['dca', 'grid', 'breakout']], [['breakout', 'dca']]] as const)(
+    '%j: el bloque de todo el período es el mismo que con el breakout solo y sale de la corrida continua',
+    (strategies) => {
+      const alone = runStudy(scenario.data, requestFor(scenario.days, ['breakout']), lenient);
+      const result = runStudy(scenario.data, requestFor(scenario.days, strategies), lenient);
+      expect(result.breakoutFullPeriod).toEqual(alone.breakoutFullPeriod);
+      const full = result.breakoutFullPeriod;
+      expect(full?.base.n).toBeGreaterThan(0);
+      const single = runSingle(scenario.data, requestFor(scenario.days, ['breakout']), lenient, 'fixed');
+      expect(full?.base.n).toBe(single.metrics.all.n);
+      expect(full?.base.maxDrawdownPct).toBe(single.metrics.all.maxDrawdownPct);
+      expect(full?.costsX2.n).toBe(full?.base.n);
+      expect(full?.costsX2.expectancyR).toBeLessThanOrEqual(full?.base.expectancyR ?? Number.NEGATIVE_INFINITY);
+      expect(allFinite(full)).toBe(true);
+    },
+  );
+
+  it('operaciones en los dos tramos, órdenes vencidas en los dos: el bloque trae las órdenes de la corrida continua y n 12 con R x2 menor', () => {
+    const { data, days } = stairs(3, 8, 6);
+    const result = runStudy(data, requestFor(days, ['breakout']), lenient);
+    expect(result.optimization.breakout?.run.breakoutDetail?.orders).toEqual({ placed: 16, filled: 6, expired: 10, cancelledGap: 0 });
+    expect(result.validation.breakout?.base.breakoutDetail?.orders).toEqual({ placed: 19, filled: 6, expired: 13, cancelledGap: 0 });
+    expect(result.breakoutFullPeriod?.orders).toEqual({ placed: 34, filled: 12, expired: 22, cancelledGap: 0 });
+    expect(result.breakoutFullPeriod?.base.n).toBe(12);
+    expect(result.breakoutFullPeriod?.costsX2.n).toBe(12);
+    expect(result.breakoutFullPeriod?.costsX2.expectancyR).toBeLessThan(result.breakoutFullPeriod?.base.expectancyR ?? Number.NEGATIVE_INFINITY);
+  });
+
+  it('órdenes vencidas y canceladas en los dos tramos y ninguna operación: las suma y no da NaN', () => {
+    const { data, days } = stairs(1, 4, 7);
+    const result = runStudy(data, requestFor(days, ['breakout']), lenient);
+    const tramo = { placed: 30, filled: 0, expired: 20, cancelledGap: 10 };
+    expect(result.optimization.breakout?.run.breakoutDetail?.orders).toEqual(tramo);
+    expect(result.validation.breakout?.base.breakoutDetail?.orders).toEqual(tramo);
+    expect(result.breakoutFullPeriod?.orders).toEqual({ placed: 60, filled: 0, expired: 40, cancelledGap: 20 });
+    expect(result.breakoutFullPeriod?.base).toEqual({ n: 0, winRate: 0, expectancyUsdt: 0, expectancyR: 0, maxDrawdownPct: 0 });
+    expect(allFinite(result.breakoutFullPeriod)).toBe(true);
+  });
+
+  it('la validación sin operaciones: el bloque es el de la corrida continua, con las de la optimización', () => {
+    const head = cycleBars(cyclesFor(20));
+    const last = head[head.length - 1]?.close ?? 100;
+    const bars = [...head, ...flatBars(head.length, 24 * 30, last)];
+    const days = Math.floor(bars.length / 24);
+    const result = runStudy({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) }, requestFor(days, ['breakout']), lenient);
+    expect(result.validation.breakout?.base.metrics.all.n).toBe(0);
+    const optimization = result.optimization.breakout?.run.metrics.all;
+    expect(optimization?.n).toBeGreaterThan(0);
+    const single = runSingle({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) }, requestFor(days, ['breakout']), lenient, 'fixed');
+    expect(result.breakoutFullPeriod?.base.n).toBe(single.metrics.all.n);
+    expect(result.breakoutFullPeriod?.base.n).toBeGreaterThanOrEqual(optimization?.n ?? Number.POSITIVE_INFINITY);
+    expect(result.breakoutFullPeriod?.base.maxDrawdownPct).toBe(single.metrics.all.maxDrawdownPct);
+    expect(result.breakoutFullPeriod?.base.maxDrawdownPct).toBeGreaterThan(0);
+    expect(allFinite(result.breakoutFullPeriod)).toBe(true);
+  });
+
+  it('la optimización sin operaciones: el bloque queda con las de la validación', () => {
+    const tail = cycleBars(cyclesFor(12), T0 + 24 * 50 * HOUR);
+    const bars = [...flatBars(0, 24 * 50, 100), ...tail];
+    const days = Math.floor(bars.length / 24);
+    const result = runStudy({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars) }, requestFor(days, ['breakout']), lenient);
+    expect(result.optimization.breakout?.run.metrics.all.n).toBe(0);
+    const validation = result.validation.breakout?.base.metrics.all;
+    expect(validation?.n).toBeGreaterThan(0);
+    expect(result.breakoutFullPeriod?.base.n).toBe(validation?.n);
+    expect(result.breakoutFullPeriod?.base.expectancyUsdt).toBeCloseTo(validation?.expectancyUsdt ?? Number.NaN, 12);
+    expect(allFinite(result.breakoutFullPeriod)).toBe(true);
+  });
+
+  it('una racha de pérdidas que cruza el corte da el drawdown de la curva continua, mayor que el de cada tramo', () => {
+    const wins = (n: number): Cycle[] => Array.from({ length: n }, () => ({ trend: 30, pullback: 6, after: 'tp' as const }));
+    const losses = (n: number): Cycle[] => Array.from({ length: n }, () => ({ trend: 30, pullback: 6, after: 'stop' as const, wick: 8 }));
+    const built = dataFor([...wins(20), ...losses(12), ...wins(8)]);
+    const result = runStudy(built.data, requestFor(built.days, ['breakout']), lenient);
+    // Cada tramo se mide con capital realizado; el total ya no (se mide valuado al mercado). Aun así, la racha que cruza el corte hace que el total supere a cada tramo.
+    const realized = (trades: BacktestTrade[] | undefined): number =>
+      computeMetrics(trades ?? [], { startCapital: lenient.backtest.fixedCapital, minTradesForSignificance: 1 }).maxDrawdownPct;
+    const first = realized(result.optimization.breakout?.run.trades);
+    const second = realized(result.validation.breakout?.base.trades);
+    const full = result.breakoutFullPeriod?.base.maxDrawdownPct ?? -1;
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(0);
+    expect(full).toBeGreaterThan(first);
+    expect(full).toBeGreaterThan(second);
+    expect(result.breakoutFullPeriod?.costsX2.maxDrawdownPct).toBeGreaterThanOrEqual(full);
+  });
+});
+
+// --- TB-34, verificación del drawdown valuado al mercado: 1d, curva realizada, órdenes y conteo de variantes ---
+
+describe('runStudy: breakoutFullPeriod igual a la corrida continua en 1d, órdenes y variantes (TB-34)', () => {
+  const lenient = { ...baseConfigs, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
+  const daily = dailyScenario(cyclesFor(40));
+  const dailyConfigs = { ...lenient, breakout: DAILY_BREAKOUT };
+  const dailyRequest = requestFor(daily.days, ['breakout']);
+  const studyDaily = runStudy(daily.data, dailyRequest, dailyConfigs);
+  const singleDaily = runSingle(daily.data, dailyRequest, dailyConfigs, 'fixed');
+  const measured = (m: { n: number; winRate: number; expectancyUsdt: number; expectancyR: number; maxDrawdownPct: number }) => ({
+    n: m.n, winRate: m.winRate, expectancyUsdt: m.expectancyUsdt, expectancyR: m.expectancyR, maxDrawdownPct: m.maxDrawdownPct,
+  });
+
+  it('en 1d, base y x2 coinciden con runSingle y con su costsX2', () => {
+    expect(studyDaily.breakoutFullPeriod?.base.n).toBeGreaterThan(0);
+    expect(studyDaily.breakoutFullPeriod?.base).toEqual(measured(singleDaily.metrics.all));
+    expect(studyDaily.breakoutFullPeriod?.costsX2).toEqual(measured(singleDaily.costsX2.metrics.all));
+    expect(studyDaily.breakoutFullPeriod?.trades).toEqual(singleDaily.trades);
+  });
+
+  it('el drawdown valuado al mercado es mayor o igual que el realizado de las mismas operaciones', () => {
+    for (const [data, req, configs] of [
+      [scenario.data, requestFor(scenario.days, ['breakout']), lenient],
+      [daily.data, dailyRequest, dailyConfigs],
+    ] as const) {
+      const full = runStudy(data, req, configs).breakoutFullPeriod;
+      const realized = computeMetrics(full?.trades ?? [], { startCapital: configs.backtest.fixedCapital, minTradesForSignificance: 1 }).maxDrawdownPct;
+      expect(full?.base.maxDrawdownPct).toBeGreaterThanOrEqual(realized);
+      expect(full?.base.maxDrawdownPct).toBeGreaterThan(0);
+    }
+  });
+
+  it('puestas = llenas + vencidas + canceladas en el bloque de todo el período (4h, 1d y con precio desplomado)', () => {
+    const bars = cycleBars(cyclesFor(40));
+    const days = Math.floor(bars.length / 24);
+    const firstOpen = runStudy(scenario.data, requestFor(days, ['breakout']), baseConfigs).breakoutFullPeriod?.trades[0]?.openedAt ?? 0;
+    const crashed = bars.map((b) => (b.openTime < firstOpen ? b : { ...b, open: b.open * 0.3, high: b.high * 0.3, low: b.low * 0.3, close: b.close * 0.3 }));
+    const crashedFull = runStudy({ [SYMBOL]: symbolDataFrom1h(SYMBOL, crashed) }, requestFor(days, ['breakout']), baseConfigs).breakoutFullPeriod;
+    expect(crashedFull?.orders.cancelledGap).toBeGreaterThan(0);
+    const blocks = [studyDaily.breakoutFullPeriod, runStudy(scenario.data, requestFor(scenario.days, ['breakout']), lenient).breakoutFullPeriod, crashedFull];
+    for (const block of blocks) {
+      const o = block?.orders;
+      expect(o?.placed).toBeGreaterThan(0);
+      expect(o?.placed).toBe((o?.filled ?? -1) + (o?.expired ?? -1) + (o?.cancelledGap ?? -1));
+      expect(o?.filled).toBe(block?.trades.length);
+    }
+  });
+
+  it('un estudio con breakout cuenta una sola variante de breakout en el registro: la corrida continua no suma', () => {
+    const run = { strategies: ['breakout'] as const, mode: 'study' as const, symbols: [SYMBOL], from: '2025-01-01', to: '2025-03-31', capital: 'fixed' as const };
+    const record = variantRecordOf(run, lenient, Date.UTC(2026, 11, 10));
+    expect(record.tried).toEqual({ breakout: 1 });
+    expect(countVariants([record], { strategies: ['breakout'], from: run.from, to: run.to }).breakout).toBe(1);
+    // Con DCA y Grid al lado el breakout sigue en 1 (4 y 3 son los candidatos de esas dos).
+    const all = variantRecordOf({ ...run, strategies: ['dca', 'grid', 'breakout'] }, lenient, Date.UTC(2026, 11, 10));
+    expect(all.tried).toEqual({ dca: 4, grid: 3, breakout: 1 });
+  });
+});
+
+describe('runStudy: sin breakout no corre el motor del breakout (TB-34)', () => {
+  it('con dca y grid ninguna corrida del motor incluye el breakout', () => {
+    const spy = vi.mocked(runBacktest);
+    spy.mockClear();
+    runStudy(scenario.data, requestFor(scenario.days, ['dca', 'grid']), baseConfigs);
+    expect(spy.mock.calls.length).toBeGreaterThan(0);
+    expect(spy.mock.calls.filter(([, spec]) => spec.strategies.includes('breakout'))).toEqual([]);
   });
 });

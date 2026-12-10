@@ -4,11 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import { cycleBars, symbolDataFrom1h, T0, fastRegimeConfig, type Cycle } from '../../tests/helpers/backtest-scenarios.js';
 import { defaultBacktestConfig, parseBacktestConfig } from '../config/backtest.js';
+import { defaultBreakoutConfig } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultRiskConfig } from '../config/risk.js';
 import { defaultValidationConfig } from '../config/validation.js';
-import { FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson, type Protocol, type ReportMeta } from './report.js';
+import { BREAKOUT_FILL_RULES, FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson, type Protocol, type ReportMeta } from './report.js';
+import type { BacktestTrade } from './engine.js';
 import { costsOf, runSingle, runStudy, type StudyConfigs } from './study.js';
 
 const DAY = 86_400_000;
@@ -23,7 +25,7 @@ const days = Math.floor(bars.length / 24);
 const request = { strategies: ['dca', 'grid'] as const, symbols: [SYMBOL], from: T0, to: T0 + days * DAY };
 
 const protocol: Protocol = { validation: defaultValidationConfig, minTrades: defaultBacktestConfig.minTradesForSignificance, variants: { grid: 7, dca: 8 } };
-const defaults: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
+const defaults: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, breakout: defaultBreakoutConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
 const lenient: StudyConfigs = { ...defaults, backtest: parseBacktestConfig({ minTradesForSignificance: 1, minTradesForApproval: 1, maxDrawdownForApproval: 1 }) };
 
 function metaFor(configs: StudyConfigs, mode: 'study' | 'single' = 'study'): ReportMeta {
@@ -406,7 +408,7 @@ describe('protocolo de validación (TB-29)', () => {
 
   it('la consola muestra las variantes, la regla t > 3 y "no concluyente" si no se llega al umbral', () => {
     const text = renderStudy(study, protocol);
-    expect(text).toContain('== Significancia (validación) ==');
+    expect(text).toContain('== Significancia ==');
     expect(text).toContain('grid 7, dca 8');
     expect(text).toContain(`Ventaja real solo con t > 3, al menos ${protocol.minTrades} operaciones y las necesarias según la fórmula`);
     expect(text).toContain('El papel prueba la ejecución, no la ventaja');
@@ -462,5 +464,376 @@ describe('protocolo de validación con ventaja alta (TB-29)', () => {
     const s = asRecord(asRecord(studyJson(empty, metaFor(defaults))['significance'])['dca']);
     expect(s).toMatchObject({ n: 0, t: null, tradesNeeded: null, conclusion: 'no concluyente' });
     expect(renderStudy(empty, protocol)).not.toMatch(/NaN|undefined|Infinity/);
+  });
+});
+
+describe('informe con breakout (TB-34)', () => {
+  const breakoutStudy = runStudy(data, { ...request, strategies: ['dca', 'breakout'] }, defaults);
+  const breakoutOnly = runStudy(data, { ...request, strategies: ['breakout'] }, defaults);
+  const meta = metaFor(defaults);
+  const json = studyJson(breakoutStudy, meta);
+
+  it('el JSON suma el breakout en los supuestos, la optimización, la validación, la aprobación y la significancia sin subir la versión', () => {
+    expect(json['schemaVersion']).toBe(1);
+    expect(asRecord(asRecord(json['assumptions'])['configs'])['breakout']).toEqual(defaultBreakoutConfig);
+    const optimization = asRecord(json['optimization']);
+    expect(optimization['breakout']).toMatchObject([{ timeframe: '4h', metrics: breakoutStudy.optimization.breakout?.run.metrics.all }]);
+    const validation = asRecord(json['validation']);
+    expect(Object.keys(asRecord(validation['breakout']))).toEqual(['base', 'costsX2']);
+    expect(asRecord(json['approval'])['breakout']).toEqual(breakoutStudy.approval.breakout);
+    expect(Object.keys(validation)).toEqual(expect.arrayContaining(['dca', 'breakout', 'combined']));
+  });
+
+  it('el t de todo el período usa las operaciones de la corrida continua', () => {
+    const significance = asRecord(asRecord(json['significance'])['breakout']);
+    const full = asRecord(significance['fullPeriod']);
+    expect(full['n']).toBe(breakoutStudy.breakoutFullPeriod?.base.n);
+    expect(full['n']).toBe(breakoutStudy.breakoutFullPeriod?.trades.length);
+    expect(significance['n']).toBe(breakoutStudy.validation.breakout?.base.trades.length);
+    expect(full['minTStatistic']).toBe(3);
+    expect(['no concluyente', 'ventaja real (t por encima del umbral)']).toContain(full['conclusion']);
+    expect(asRecord(asRecord(json['significance'])['dca'])['fullPeriod']).toBeUndefined();
+  });
+
+  it('cada corrida con breakout trae su detalle y los contadores de órdenes en dataNotes', () => {
+    const base = asRecord(asRecord(asRecord(json['validation'])['breakout'])['base']);
+    const detail = asRecord(base['breakoutDetail']);
+    expect(Object.keys(detail)).toEqual(['byExitReason', 'lossOverPlanned', 'orders']);
+    expect(asRecord(asRecord(base['dataNotes'])['breakoutOrders'])).toEqual(breakoutStudy.validation.breakout?.base.dataNotes.breakoutOrders);
+  });
+
+  it('sin breakout el JSON no tiene campos nuevos en las corridas', () => {
+    const plain = runReportJson(study.validation.dca?.base ?? study.ladder);
+    expect(plain['breakoutDetail']).toBeUndefined();
+    expect(plain['dataNotes']).toBeUndefined();
+    const full = studyJson(study, meta);
+    expect(asRecord(full['optimization'])['breakout']).toBeUndefined();
+    expect(asRecord(full['significance'])['breakout']).toBeUndefined();
+    expect(asRecord(full['approval'])['breakout']).toBeUndefined();
+  });
+
+  it('las tablas muestran la fila con la temporalidad, el veredicto, las dos filas de significancia y las órdenes', () => {
+    const text = renderStudy(breakoutOnly, { ...protocol, variants: { grid: 0, dca: 0, breakout: 2 } });
+    expect(text).toContain('Breakout: temporalidad');
+    expect(text).toMatch(/\n4h\s+\d+/);
+    expect(text).toMatch(/\nbreakout\s+\d+/);
+    expect(text).toContain('breakout (todo el período)');
+    expect(text).toContain('breakout 2');
+    expect(text).toMatch(/Órdenes del breakout: puestas \d+, llenas \d+, vencidas \d+, canceladas por el stop \d+/);
+  });
+
+  it('sin breakout las tablas no lo nombran', () => {
+    const text = renderStudy(study, protocol);
+    expect(text).not.toContain('reakout');
+  });
+
+  it('la corrida suelta muestra las órdenes del breakout y su JSON trae el detalle', () => {
+    const single = runSingle(data, { ...request, strategies: ['breakout'] }, defaults, 'fixed');
+    expect(renderSingle(single, protocol)).toContain('Órdenes del breakout');
+    const run = asRecord(singleJson(single, metaFor(defaults, 'single'))['run']);
+    expect(run['breakoutDetail']).toBeDefined();
+  });
+});
+
+describe('informe con breakout: las tres estrategias, el t de todo el período y las órdenes (TB-34, parte 2)', () => {
+  const allRequest = { ...request, strategies: ['dca', 'grid', 'breakout'] as const };
+  const triple = runStudy(data, allRequest, defaults);
+  const tripleProtocol: Protocol = { ...protocol, variants: { grid: 3, dca: 4, breakout: 1 } };
+
+  it('el JSON trae las tres estrategias y la combinada en el mismo orden de siempre', () => {
+    const json = studyJson(triple, { ...metaFor(defaults), protocol: tripleProtocol });
+    expect(Object.keys(asRecord(json['significance']))).toEqual(['dca', 'grid', 'breakout', 'combined']);
+    expect(Object.keys(asRecord(json['validation']))).toEqual(['dca', 'grid', 'breakout', 'combined']);
+    expect(Object.keys(asRecord(json['approval']))).toEqual(['dca', 'grid', 'breakout']);
+    expect(asRecord(json['variants'])['overlappingPeriod']).toEqual({ grid: 3, dca: 4, breakout: 1 });
+    expect(JSON.parse(JSON.stringify(json))).toEqual(json);
+  });
+
+  it('la consola muestra las filas de validación y de significancia en el orden dca, grid, breakout, combinada', () => {
+    const text = renderStudy(triple, tripleProtocol);
+    const starts = (prefix: string): number[] => text.split('\n').flatMap((line, i) => (line.startsWith(prefix) ? [i] : []));
+    const validationRows = ['dca', 'grid', 'breakout', 'combinada'].map((p) => starts(`${p} `)[0] ?? -1);
+    expect(validationRows.every((i) => i >= 0)).toBe(true);
+    expect([...validationRows].sort((a, b) => a - b)).toEqual(validationRows);
+    expect(text).toContain('breakout 1');
+    expect(text).not.toMatch(/NaN|undefined|Infinity|\[object/);
+  });
+
+  it('en 1d el JSON y la consola dicen 1d y no se rompen', () => {
+    const daily: StudyConfigs = { ...defaults, breakout: { ...defaultBreakoutConfig, timeframe: '1d' } };
+    const result = runStudy(data, { ...request, strategies: ['breakout'] }, daily);
+    const json = studyJson(result, { ...metaFor(daily), protocol: tripleProtocol });
+    expect((asRecord(json['optimization'])['breakout'] as { timeframe: string }[])[0]?.timeframe).toBe('1d');
+    expect(asRecord(asRecord(asRecord(json['assumptions'])['configs'])['breakout'])['timeframe']).toBe('1d');
+    expect(renderStudy(result, tripleProtocol)).toMatch(/\n1d\s+\d+/);
+    expect(renderStudy(result, tripleProtocol)).not.toMatch(/NaN|undefined|Infinity|\[object/);
+  });
+
+  describe('t de todo el período con operaciones armadas a mano', () => {
+    // Optimización: 20 operaciones con resultados 1..5 repetidos en R (riesgo 1). Validación: otras 20 iguales. Juntas: las 40 de siempre (media 3, t = 13,25).
+    // Solo la validación: media 3, desvío muestral sqrt(40/19) = 1,4510, t = 3 / (1,4510 / sqrt(20)) = 9,25.
+    const optBase = triple.optimization.breakout;
+    const optRun = optBase?.run;
+    const valPair = triple.validation.breakout;
+    if (optBase === undefined || optRun === undefined || valPair === undefined) throw new Error('se esperaba el breakout en el estudio');
+    const fullBlock = triple.breakoutFullPeriod;
+    if (fullBlock === undefined) throw new Error('se esperaba el bloque de todo el período');
+    const template = (optRun.trades[0] ?? valPair.base.trades[0]);
+    if (template === undefined) throw new Error('se esperaba una operación de breakout');
+    const make = (offset: number): BacktestTrade[] => Array.from({ length: 20 }, (_, i) => ({ ...template, id: `b${offset + i}`, riskUsdt: 1, netPnlUsdt: (i % 5) + 1 }));
+    const edited = {
+      ...triple,
+      optimization: { ...triple.optimization, breakout: { ...optBase, run: { ...optRun, trades: make(0) } } },
+      validation: { ...triple.validation, breakout: { ...valPair, base: { ...valPair.base, trades: make(100) } } },
+      // Todo el período sale de la corrida continua: sus operaciones son las 40 armadas a mano.
+      breakoutFullPeriod: { ...fullBlock, trades: [...make(0), ...make(100)] },
+    };
+    const bk = (p: Protocol): Record<string, unknown> => asRecord(asRecord(studyJson(edited, { ...metaFor(defaults), protocol: p })['significance'])['breakout']);
+
+    it('fullPeriod sale de las operaciones de la corrida continua (las 40)', () => {
+      const full = asRecord(bk(protocol)['fullPeriod']);
+      expect(full['n']).toBe(40);
+      expect(full['meanR']).toBe(3);
+      expect(full['t']).toBeCloseTo(13.248, 2);
+      expect(full['conclusion']).toBe('ventaja real (t por encima del umbral)');
+    });
+
+    it('el t de la validación sola usa solo las 20 de ese tramo y con menos de 30 no es concluyente', () => {
+      const own = bk(protocol);
+      expect(own['n']).toBe(20);
+      expect(own['t']).toBeCloseTo(9.246, 2);
+      expect(own['conclusion']).toBe('no concluyente');
+    });
+
+    it('con el mínimo de operaciones en 41 ni siquiera el período completo concluye', () => {
+      expect(asRecord(bk({ ...protocol, minTrades: 41 })['fullPeriod'])['conclusion']).toBe('no concluyente');
+    });
+
+    it('la consola muestra la fila "breakout (todo el período)" con n 40 y t 13.25, y la de la validación con n 20 y t 9.25', () => {
+      const text = renderStudy(edited, protocol);
+      const lines = text.split('\n');
+      const full = lines.find((l) => l.startsWith('breakout (todo el período)'));
+      expect(full).toBeDefined();
+      expect(full?.split(/\s{2,}/)).toEqual(expect.arrayContaining(['40', '13.25', 'ventaja real (t por encima del umbral)']));
+      const own = lines.find((l) => /^breakout\s{2,}20\s/.test(l) && l.includes('9.25'));
+      expect(own).toBeDefined();
+      expect(own).toContain('no concluyente');
+    });
+  });
+
+  it('con el breakout sin operaciones en ningún tramo el t es nulo y no hay NaN', () => {
+    const optBase = triple.optimization.breakout;
+    const optRun = optBase?.run;
+    const valPair = triple.validation.breakout;
+    if (optBase === undefined || optRun === undefined || valPair === undefined) throw new Error('se esperaba el breakout en el estudio');
+    const fullBlock = triple.breakoutFullPeriod;
+    if (fullBlock === undefined) throw new Error('se esperaba el bloque de todo el período');
+    const empty = {
+      ...triple,
+      optimization: { ...triple.optimization, breakout: { ...optBase, run: { ...optRun, trades: [] } } },
+      validation: { ...triple.validation, breakout: { ...valPair, base: { ...valPair.base, trades: [] } } },
+      breakoutFullPeriod: { ...fullBlock, trades: [] },
+    };
+    const s = asRecord(asRecord(studyJson(empty, metaFor(defaults))['significance'])['breakout']);
+    expect(s).toMatchObject({ n: 0, t: null, conclusion: 'no concluyente' });
+    expect(asRecord(s['fullPeriod'])).toMatchObject({ n: 0, t: null, conclusion: 'no concluyente' });
+    expect(renderStudy(empty, protocol)).not.toMatch(/NaN|undefined|Infinity/);
+  });
+
+  it('un estudio sin breakout da el mismo JSON y la misma consola aunque la config del breakout cambie (salvo el supuesto de la config)', () => {
+    const daily: StudyConfigs = { ...defaults, breakout: { ...defaultBreakoutConfig, timeframe: '1d' } };
+    const other = runStudy(data, request, daily);
+    const strip = (json: Record<string, unknown>): Record<string, unknown> => {
+      const { assumptions, ...rest } = json;
+      void assumptions;
+      return rest;
+    };
+    expect(strip(studyJson(other, metaFor(daily)))).toEqual(strip(studyJson(study, metaFor(defaults))));
+    expect(JSON.stringify(strip(studyJson(study, metaFor(defaults))))).not.toContain('reakout');
+    expect(renderStudy(other, protocol)).toBe(renderStudy(study, protocol));
+    expect(renderSingle(runSingle(data, { ...request, strategies: ['dca'] }, daily, 'fixed'), protocol)).toBe(
+      renderSingle(runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed'), protocol),
+    );
+  });
+
+  describe('órdenes del breakout con órdenes canceladas', () => {
+    const crashFrom = runStudy(data, { ...request, strategies: ['breakout'] }, defaults).optimization.breakout?.run.trades[0]?.openedAt ?? 0;
+    const crashed = bars.map((b) => (b.openTime < crashFrom ? b : { ...b, open: b.open * 0.3, high: b.high * 0.3, low: b.low * 0.3, close: b.close * 0.3 }));
+    const crashedData = { [SYMBOL]: symbolDataFrom1h(SYMBOL, crashed) };
+    const result = runStudy(crashedData, { ...request, strategies: ['breakout'] }, defaults);
+
+    it('el JSON de cada corrida cumple puestas = llenas + vencidas + canceladas y hay al menos una cancelada', () => {
+      const json = studyJson(result, metaFor(defaults));
+      const validation = asRecord(asRecord(json['validation'])['breakout']);
+      const reports = [asRecord(validation['base']), asRecord(validation['costsX2']), asRecord(json['ladder'])];
+      for (const report of reports) {
+        const orders = asRecord(asRecord(report['dataNotes'])['breakoutOrders']) as Record<'placed' | 'filled' | 'expired' | 'cancelledGap', number>;
+        expect(orders.placed).toBe(orders.filled + orders.expired + orders.cancelledGap);
+        expect(asRecord(report['breakoutDetail'])['orders']).toEqual(orders);
+      }
+      const optimizationOrders = result.optimization.breakout?.run.breakoutDetail?.orders;
+      expect(optimizationOrders?.cancelledGap).toBeGreaterThan(0);
+      expect(optimizationOrders?.placed).toBe((optimizationOrders?.filled ?? -1) + (optimizationOrders?.expired ?? -1) + (optimizationOrders?.cancelledGap ?? -1));
+    });
+
+    it('la consola imprime los números de las órdenes de la validación y suman', () => {
+      const text = renderStudy(result, protocol);
+      const match = /Órdenes del breakout: puestas (\d+), llenas (\d+), vencidas (\d+), canceladas por el stop (\d+)/.exec(text);
+      expect(match).not.toBeNull();
+      const [placed, filled, expired, cancelled] = (match ?? []).slice(1).map(Number);
+      expect(placed).toBe((filled ?? -1) + (expired ?? -1) + (cancelled ?? -1));
+      const orders = result.validation.breakout?.base.breakoutDetail?.orders;
+      expect([placed, filled, expired, cancelled]).toEqual([orders?.placed, orders?.filled, orders?.expired, orders?.cancelledGap]);
+    });
+  });
+});
+
+describe('informe con breakout: todo el período (TB-34)', () => {
+  const only = runStudy(data, { ...request, strategies: ['breakout'] }, defaults);
+  const json = studyJson(only, metaFor(defaults));
+  const full = only.breakoutFullPeriod;
+
+  it('el JSON trae el bloque de todo el período con n, R normal y x2, aciertos, drawdown, su regla y las órdenes y las operaciones', () => {
+    const block = asRecord(json['breakoutFullPeriod']);
+    expect(block['base']).toEqual(full?.base);
+    expect(block['costsX2']).toEqual(full?.costsX2);
+    expect(block['orders']).toEqual(full?.orders);
+    expect((block['trades'] as unknown[]).length).toBe(full?.base.n);
+    expect(String(block['drawdownRule'])).toBe(
+      'corrida continua de todo el período; patrimonio valuado al mercado al cierre de cada vela de 1h, igual que `--mode single`',
+    );
+    expect(asRecord(block['base'])['n']).toBe(asRecord(asRecord(asRecord(json['significance'])['breakout'])['fullPeriod'])['n']);
+  });
+
+  it('optimization.breakout trae las órdenes, las operaciones (con fechas ISO) y las métricas con x2', () => {
+    const row = asRecord((json['optimization'] as Record<string, unknown[]>)['breakout']?.[0]);
+    expect(row['orders']).toEqual(only.optimization.breakout?.run.breakoutDetail?.orders);
+    const trades = row['trades'] as { openedAt: string }[];
+    expect(trades).toHaveLength(only.optimization.breakout?.run.trades.length ?? -1);
+    for (const t of trades) expect(t.openedAt).toMatch(ISO_MS);
+    expect(asRecord(row['costsX2'])['metrics']).toEqual(only.optimization.breakout?.costsX2.metrics.all);
+  });
+
+  it('la consola muestra la fila de todo el período con Exp. R, Exp. R x2 y DD, y las órdenes de todo el período', () => {
+    const text = renderStudy(only, protocol);
+    expect(text).toContain('Exp. R x2');
+    expect(text).toMatch(/\nbreakout \(todo el período\)\s+\d+\s+-?\d+\.\d{3}\s+-?\d+\.\d{3}/);
+    expect(text).toMatch(/Órdenes del breakout \(todo el período\): puestas \d+, llenas \d+, vencidas \d+, canceladas por el stop \d+/);
+  });
+
+  it('el texto de sin setup aclara qué cuenta el breakout y, sin breakout, queda igual', () => {
+    expect(renderStudy(only, protocol)).toContain('breakout: una por cierre de 4h o 1d');
+    expect(renderStudy(study, protocol)).toContain('una por vela de 1h con retroceso): ');
+  });
+
+  it('sin breakout el JSON y la consola no traen el bloque', () => {
+    expect(studyJson(study, metaFor(defaults))['breakoutFullPeriod']).toBeUndefined();
+    expect(renderStudy(study, protocol)).not.toContain('todo el período');
+  });
+});
+
+// --- TB-34, vuelta de QA: todo el período del breakout con otras estrategias y sin operaciones ---
+
+describe('informe con breakout: todo el período con DCA, con las tres estrategias y sin operaciones (TB-34)', () => {
+  const alone = runStudy(data, { ...request, strategies: ['breakout'] }, defaults);
+
+  it.each([[['dca', 'breakout']], [['dca', 'grid', 'breakout']]] as const)('%j: el JSON trae el bloque de todo el período igual que con el breakout solo, una sola vez', (strategies) => {
+    const result = runStudy(data, { ...request, strategies }, defaults);
+    const json = studyJson(result, metaFor(defaults));
+    const block = asRecord(json['breakoutFullPeriod']);
+    expect(block['base']).toEqual(alone.breakoutFullPeriod?.base);
+    expect(block['costsX2']).toEqual(alone.breakoutFullPeriod?.costsX2);
+    expect(block['orders']).toEqual(alone.breakoutFullPeriod?.orders);
+    expect(Object.keys(asRecord(json['significance']))).toEqual([...strategies.filter((s) => s !== 'breakout'), 'breakout', 'combined']);
+    expect(asRecord(asRecord(asRecord(json['significance'])['breakout'])['fullPeriod'])['n']).toBe(alone.breakoutFullPeriod?.base.n);
+    const row = asRecord((json['optimization'] as Record<string, unknown[]>)['breakout']?.[0]);
+    expect(row['orders']).toEqual(alone.optimization.breakout?.run.breakoutDetail?.orders);
+  });
+
+  it.each([[['dca', 'breakout']], [['dca', 'grid', 'breakout']]] as const)('%j: la consola muestra la sección una sola vez, con los mismos números que el breakout solo', (strategies) => {
+    const text = renderStudy(runStudy(data, { ...request, strategies }, defaults), protocol);
+    expect(text.split('Breakout: todo el período (corrida continua)')).toHaveLength(2);
+    const aloneText = renderStudy(alone, protocol);
+    const rowOf = (t: string): string | undefined => /\nbreakout \(todo el período\)\s+\d+\s+-?\d+\.\d{3}\s+-?\d+\.\d{3}[^\n]*/.exec(t)?.[0];
+    expect(rowOf(text)).toBeDefined();
+    expect(rowOf(text)).toBe(rowOf(aloneText));
+    expect(text).not.toMatch(/NaN|undefined|Infinity/);
+  });
+
+  it('sin ninguna operación en el período (velas planas): JSON y consola sin NaN, con n 0 y las órdenes en cero', () => {
+    const flat = Array.from({ length: 24 * 40 }, (_, i) => ({ openTime: T0 + i * 3_600_000, open: 100, high: 100.1, low: 99.9, close: 100 }));
+    const flatData = { [SYMBOL]: symbolDataFrom1h(SYMBOL, flat) };
+    const result = runStudy(flatData, { ...request, strategies: ['breakout'], to: T0 + 40 * DAY }, defaults);
+    expect(result.breakoutFullPeriod?.base.n).toBe(0);
+    const block = asRecord(studyJson(result, metaFor(defaults))['breakoutFullPeriod']);
+    expect(block['base']).toEqual({ n: 0, winRate: 0, expectancyUsdt: 0, expectancyR: 0, maxDrawdownPct: 0 });
+    expect(block['orders']).toEqual({ placed: 0, filled: 0, expired: 0, cancelledGap: 0 });
+    expect(JSON.stringify(block)).not.toContain('null');
+    const text = renderStudy(result, protocol);
+    expect(text).toContain('Órdenes del breakout (todo el período): puestas 0, llenas 0, vencidas 0, canceladas por el stop 0');
+    expect(text).not.toMatch(/NaN|undefined|Infinity/);
+  });
+});
+
+describe('informe con breakout: reglas de llenado y líneas (TB-34, segunda vuelta)', () => {
+  const only = runStudy(data, { ...request, strategies: ['breakout'] }, defaults);
+
+  it('las reglas de llenado del breakout se suman solo si la corrida lo incluye', () => {
+    const withBreakout = asRecord(studyJson(only, metaFor(defaults))['assumptions'])['fillRules'];
+    expect(withBreakout).toBe(`${FILL_RULES} ${BREAKOUT_FILL_RULES}`);
+    expect(asRecord(studyJson(study, metaFor(defaults))['assumptions'])['fillRules']).toBe(FILL_RULES);
+    for (const word of ['maker', 'taker', 'vence', 'cancela']) expect(BREAKOUT_FILL_RULES).toContain(word);
+  });
+
+  it('en una corrida solo de breakout no queda una línea vacía en las señales', () => {
+    const text = renderStudy(only, protocol);
+    const block = text.slice(text.indexOf('== Señales'));
+    expect(block).not.toMatch(/\n\s*\n(?!==)/);
+    expect(block).toContain('Órdenes del breakout');
+  });
+});
+
+describe('informe con breakout: reglas de llenado y líneas según las estrategias de la corrida (TB-34, verificación del drawdown continuo)', () => {
+  const withRules = `${FILL_RULES} ${BREAKOUT_FILL_RULES}`;
+  const fillRulesOfJson = (strategies: ('dca' | 'grid' | 'breakout')[]): unknown =>
+    asRecord(studyJson(runStudy(data, { ...request, strategies }, defaults), metaFor(defaults))['assumptions'])['fillRules'];
+
+  it('DCA más breakout y las tres estrategias suman las reglas del breakout una sola vez', () => {
+    for (const strategies of [['dca', 'breakout'], ['grid', 'breakout'], ['dca', 'grid', 'breakout']] as ('dca' | 'grid' | 'breakout')[][]) {
+      const rules = String(fillRulesOfJson(strategies));
+      expect(rules).toBe(withRules);
+      expect(rules.split('Breakout:').length - 1).toBe(1);
+    }
+  });
+
+  it('una corrida solo de DCA o solo de Grid deja las reglas de siempre, sin mencionar el breakout', () => {
+    for (const strategies of [['dca'], ['grid'], ['dca', 'grid']] as ('dca' | 'grid')[][]) {
+      const rules = String(fillRulesOfJson(strategies));
+      expect(rules).toBe(FILL_RULES);
+      expect(rules).not.toContain('Breakout');
+    }
+  });
+
+  it('solo DCA o solo Grid no trae el bloque ni las claves del breakout en el JSON, y la consola usa el título "Significancia"', () => {
+    for (const strategies of [['dca'], ['grid']] as ('dca' | 'grid')[][]) {
+      const result = runStudy(data, { ...request, strategies }, defaults);
+      const json = studyJson(result, metaFor(defaults));
+      expect(json['breakoutFullPeriod']).toBeUndefined();
+      expect(Object.keys(asRecord(json['approval']))).toEqual(strategies);
+      const text = renderStudy(result, protocol);
+      expect(text).toContain('== Significancia ==');
+      expect(text).not.toContain('breakout');
+      expect(text).not.toContain('Órdenes del breakout');
+    }
+  });
+
+  it('sin líneas vacías dentro de las señales en ninguna combinación', () => {
+    for (const strategies of [['dca'], ['grid'], ['dca', 'breakout'], ['dca', 'grid', 'breakout']] as ('dca' | 'grid' | 'breakout')[][]) {
+      const text = renderStudy(runStudy(data, { ...request, strategies }, defaults), protocol);
+      const start = text.indexOf('== Señales');
+      expect(start).toBeGreaterThanOrEqual(0);
+      const block = text.slice(start);
+      expect(block).not.toMatch(/\n\s*\n(?!==)/);
+    }
   });
 });

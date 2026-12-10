@@ -6,7 +6,8 @@ import type { RegimeConfig } from '../config/regime.js';
 import type { ValidationConfig } from '../config/validation.js';
 import { assessSignificance, resultsInR, type Metrics, type Significance, type SignalSummary } from '../metrics/index.js';
 import type { BacktestData } from './data.js';
-import type { Approval, OptimizationRow, RunSummary, SingleRun, StudyConfigs, StudyResult } from './study.js';
+import type { BacktestTrade } from './engine.js';
+import type { Approval, BreakoutFullPeriod, BreakoutOptimization, OptimizationRow, RunSummary, SingleRun, StudyConfigs, StudyResult, StudyStrategy } from './study.js';
 import type { Costs } from './types.js';
 import type { VariantCount } from './variants.js';
 
@@ -24,6 +25,12 @@ export const FILL_RULES =
   'Las órdenes límite del DCA se llenan solo si el precio las atraviesa. Si el stop y el take profit caen en la misma vela, gana el stop; ' +
   'si la apertura salta más allá del stop, se sale en la apertura. En el Grid, una vela hace como máximo un ciclo por intervalo y se toma el peor de los dos recorridos. ' +
   'El funding se cobra en cada liquidación con signo, sobre la posición abierta.';
+
+/** Reglas de llenado del breakout (operación directa); se agregan a `FILL_RULES` solo si la corrida lo incluye. */
+export const BREAKOUT_FILL_RULES =
+  'Breakout: la entrada es una orden límite con comisión maker; se llena solo si el precio la atraviesa y, si la vela abre más allá de la límite, ' +
+  'se llena en la apertura como taker con deslizamiento. El take profit es una orden límite con comisión maker. El stop sale a mercado con comisión taker y deslizamiento. ' +
+  'La orden vence tras las velas de validez y se cancela si una vela abre en el stop o más allá antes del llenado.';
 
 /** Protocolo de validación (TB-29): el umbral de t y cuántas variantes se probaron en el período (con esta corrida). */
 export interface Protocol {
@@ -54,8 +61,12 @@ const DAY_MS = 86_400_000;
 /** Qué dice el informe de una corrida según su t. */
 export const NOT_CONCLUSIVE = 'no concluyente';
 const REAL_EDGE = 'ventaja real (t por encima del umbral)';
-const significanceOf = (run: RunSummary, protocol: Protocol): Significance =>
-  assessSignificance(resultsInR(run.trades), { ...protocol.validation, minTrades: protocol.minTrades });
+const significanceOf = (trades: readonly BacktestTrade[], protocol: Protocol): Significance =>
+  assessSignificance(resultsInR(trades), { ...protocol.validation, minTrades: protocol.minTrades });
+
+/** Estrategias del estudio en el orden del informe; cada sección recorre solo las que trae la corrida. */
+const STRATEGY_ORDER = ['dca', 'grid', 'breakout'] as const satisfies readonly StudyStrategy[];
+
 const conclusionOf = (s: Significance): string => (s.conclusive ? REAL_EDGE : NOT_CONCLUSIVE);
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -85,12 +96,18 @@ export function runReportJson(summary: RunSummary): JsonReport {
     planStats: summary.planStats,
     dcaDetail: summary.dcaDetail,
     gridDetail: summary.gridDetail,
+    ...(summary.breakoutDetail === undefined ? {} : { breakoutDetail: summary.breakoutDetail }),
     stageDrawdownWouldPauseAt: summary.stageDrawdownWouldPauseAt === null ? null : iso(summary.stageDrawdownWouldPauseAt),
     entriesDropped: summary.dataNotes.entriesDropped,
+    ...(summary.dataNotes.breakoutOrders === undefined ? {} : { dataNotes: { breakoutOrders: summary.dataNotes.breakoutOrders } }),
     ...(summary.ladderStages === null ? {} : { stages: stagesJson(summary) }),
-    trades: summary.trades.map((t) => ({ ...t, openedAt: iso(t.openedAt), closedAt: iso(t.closedAt) })),
+    trades: tradesJson(summary.trades),
     equityDaily: equityDaily(summary),
   };
+}
+
+function tradesJson(trades: readonly BacktestTrade[]): JsonReport[] {
+  return trades.map((t) => ({ ...t, openedAt: iso(t.openedAt), closedAt: iso(t.closedAt) }));
 }
 
 function stagesJson(summary: RunSummary): JsonReport[] {
@@ -124,27 +141,31 @@ function gapJson(gap: { from: number; to: number; kind?: string }): JsonReport {
   return { from: iso(gap.from), to: iso(gap.to), ...(gap.kind === undefined ? {} : { kind: gap.kind }) };
 }
 
-function assumptionsJson(meta: ReportMeta): JsonReport {
+function fillRulesOf(strategies: readonly string[]): string {
+  return strategies.includes('breakout') ? `${FILL_RULES} ${BREAKOUT_FILL_RULES}` : FILL_RULES;
+}
+
+function assumptionsJson(meta: ReportMeta, strategies: readonly string[]): JsonReport {
   const filters = Object.entries(meta.data).map(([symbol, d]) => [
     symbol,
     { tickSize: d.filters.tickSize, stepSize: d.filters.stepSize, minQty: d.filters.minQty, minNotional: d.filters.minNotional, fetchedAt: iso(d.filtersFetchedAt) },
   ]);
-  const { grid, dca, risk, backtest, regime } = meta.configs;
-  return { filters: Object.fromEntries(filters), costs: meta.costs, configs: { grid, dca, risk, regime, backtest }, fillRules: FILL_RULES };
+  const { grid, dca, breakout, risk, backtest, regime } = meta.configs;
+  return { filters: Object.fromEntries(filters), costs: meta.costs, configs: { grid, dca, breakout, risk, regime, backtest }, fillRules: fillRulesOf(strategies) };
 }
 
-function significanceJson(run: RunSummary, protocol: Protocol): JsonReport {
-  const s = significanceOf(run, protocol);
+function significanceJson(trades: readonly BacktestTrade[], protocol: Protocol): JsonReport {
+  const s = significanceOf(trades, protocol);
   return { n: s.n, meanR: s.mean, t: s.t, minTStatistic: protocol.validation.minTStatistic, conclusion: conclusionOf(s), tradesNeeded: s.tradesNeeded };
 }
 
-function baseJson(meta: ReportMeta, fundingMarkFallbacks: Record<string, number>): JsonReport {
+function baseJson(meta: ReportMeta, fundingMarkFallbacks: Record<string, number>, strategies: readonly string[]): JsonReport {
   return {
     schemaVersion: REPORT_SCHEMA_VERSION,
     createdAt: isoSeconds(meta.createdAt),
     command: meta.command,
     whatItMeasures: WHAT_IT_MEASURES,
-    assumptions: assumptionsJson(meta),
+    assumptions: assumptionsJson(meta, strategies),
     data: dataJson(meta.data, fundingMarkFallbacks),
     variants: { overlappingPeriod: meta.protocol.variants, minTStatistic: meta.protocol.validation.minTStatistic, powerZ: meta.protocol.validation.powerZ },
   };
@@ -152,6 +173,27 @@ function baseJson(meta: ReportMeta, fundingMarkFallbacks: Record<string, number>
 
 function optimizationJson(rows: readonly OptimizationRow[], key: string): JsonReport[] {
   return rows.map((r) => ({ [key]: r.value, metrics: r.metrics, plateauScore: r.plateauScore, eligible: r.eligible }));
+}
+
+function breakoutOptimizationJson(optimization: BreakoutOptimization | undefined): JsonReport[] {
+  if (optimization === undefined) return [];
+  const { run, costsX2 } = optimization;
+  return [
+    {
+      timeframe: optimization.timeframe,
+      metrics: run.metrics.all,
+      orders: run.breakoutDetail?.orders,
+      trades: tradesJson(run.trades),
+      costsX2: { metrics: costsX2.metrics.all },
+    },
+  ];
+}
+
+const FULL_PERIOD_DRAWDOWN_RULE = 'corrida continua de todo el período; patrimonio valuado al mercado al cierre de cada vela de 1h, igual que `--mode single`';
+
+/** Todo el período del breakout: una corrida continua; el t y el drawdown salen de ella. Guarda sus operaciones para auditarlo. */
+function breakoutFullPeriodJson(full: BreakoutFullPeriod): JsonReport {
+  return { ...full, trades: tradesJson(full.trades), drawdownRule: FULL_PERIOD_DRAWDOWN_RULE };
 }
 
 function pairJson(pair: { base: RunSummary; costsX2: RunSummary } | undefined): JsonReport | undefined {
@@ -162,7 +204,7 @@ function pairJson(pair: { base: RunSummary; costsX2: RunSummary } | undefined): 
 export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
   const { validation } = study;
   return {
-    ...baseJson(meta, study.ladder.dataNotes.fundingMarkFallbacks),
+    ...baseJson(meta, study.ladder.dataNotes.fundingMarkFallbacks, study.ladder.params.strategies),
     split: {
       optimization: { from: iso(study.split.optimization.from), to: iso(study.split.optimization.to) },
       validation: { from: iso(study.split.validation.from), to: iso(study.split.validation.to) },
@@ -171,17 +213,28 @@ export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
       dca: optimizationJson(study.optimization.dca, 'takeProfitPct'),
       grid: optimizationJson(study.optimization.grid, 'rangeCandles'),
       chosen: study.optimization.chosen,
+      ...(study.optimization.breakout === undefined ? {} : { breakout: breakoutOptimizationJson(study.optimization.breakout) }),
     },
     validation: {
       ...(validation.dca === undefined ? {} : { dca: pairJson(validation.dca) }),
       ...(validation.grid === undefined ? {} : { grid: pairJson(validation.grid) }),
+      ...(validation.breakout === undefined ? {} : { breakout: pairJson(validation.breakout) }),
       ...(validation.combined === undefined ? {} : { combined: runReportJson(validation.combined) }),
     },
     significance: {
-      ...(validation.dca === undefined ? {} : { dca: significanceJson(validation.dca.base, meta.protocol) }),
-      ...(validation.grid === undefined ? {} : { grid: significanceJson(validation.grid.base, meta.protocol) }),
-      ...(validation.combined === undefined ? {} : { combined: significanceJson(validation.combined, meta.protocol) }),
+      ...(validation.dca === undefined ? {} : { dca: significanceJson(validation.dca.base.trades, meta.protocol) }),
+      ...(validation.grid === undefined ? {} : { grid: significanceJson(validation.grid.base.trades, meta.protocol) }),
+      ...(validation.breakout === undefined
+        ? {}
+        : {
+            breakout: {
+              ...significanceJson(validation.breakout.base.trades, meta.protocol),
+              fullPeriod: significanceJson(study.breakoutFullPeriod?.trades ?? [], meta.protocol),
+            },
+          }),
+      ...(validation.combined === undefined ? {} : { combined: significanceJson(validation.combined.trades, meta.protocol) }),
     },
+    ...(study.breakoutFullPeriod === undefined ? {} : { breakoutFullPeriod: breakoutFullPeriodJson(study.breakoutFullPeriod) }),
     ladder: runReportJson(study.ladder),
     approval: study.approval,
   };
@@ -191,10 +244,10 @@ export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
 export function singleJson(run: SingleRun, meta: ReportMeta): JsonReport {
   const { costsX2, ...base } = run;
   return {
-    ...baseJson(meta, base.dataNotes.fundingMarkFallbacks),
+    ...baseJson(meta, base.dataNotes.fundingMarkFallbacks, base.params.strategies),
     run: runReportJson(base),
-    costsX2: { run: runReportJson(costsX2), significance: significanceJson(costsX2, meta.protocol) },
-    significance: significanceJson(base, meta.protocol),
+    costsX2: { run: runReportJson(costsX2), significance: significanceJson(costsX2.trades, meta.protocol) },
+    significance: significanceJson(base.trades, meta.protocol),
   };
 }
 
@@ -240,6 +293,21 @@ function optimizationTable(label: string, rows: readonly OptimizationRow[], chos
   return `${label}\n${table(['Valor', 'n', 'Aciertos', 'Exp. USDT', 'Meseta', 'Nota'], body)}`;
 }
 
+function breakoutOptimizationTable(optimization: BreakoutOptimization | undefined): string {
+  if (optimization === undefined) return '';
+  const m = optimization.run.metrics.all;
+  const row = [optimization.timeframe, String(m.n), pct(m.winRate), usdt(m.expectancyUsdt), ['sin candidatos', insignificant(m)].filter(Boolean).join('; ')];
+  return `Breakout: temporalidad (una sola corrida, no se elige nada)\n${table(['Temporalidad', 'n', 'Aciertos', 'Exp. USDT', 'Nota'], [row])}`;
+}
+
+/** Fila y líneas del breakout sobre todo el período: lo que la hipótesis compara con el DCA (expectativa en R normal y x2, DD, órdenes). */
+function breakoutFullPeriodSection(full: BreakoutFullPeriod): string {
+  const { base, costsX2, orders } = full;
+  const row = ['breakout (todo el período)', String(base.n), base.expectancyR.toFixed(3), costsX2.expectancyR.toFixed(3), pct(base.winRate), pct(base.maxDrawdownPct)];
+  const ordersText = `Órdenes del breakout (todo el período): puestas ${orders.placed}, llenas ${orders.filled}, vencidas ${orders.expired}, canceladas por el stop ${orders.cancelledGap}`;
+  return `${table(['Estrategia', 'n', 'Exp. R', 'Exp. R x2', 'Aciertos', 'DD'], [row])}\nDD: ${FULL_PERIOD_DRAWDOWN_RULE}.\n${ordersText}`;
+}
+
 function verdict(approval: Approval | undefined): string {
   if (approval === undefined) return '-';
   const failed = [
@@ -252,7 +320,7 @@ function verdict(approval: Approval | undefined): string {
 
 function validationTable(study: StudyResult): string {
   const rows: string[][] = [];
-  for (const strategy of ['dca', 'grid'] as const) {
+  for (const strategy of STRATEGY_ORDER) {
     const pair = study.validation[strategy];
     if (pair === undefined) continue;
     const m = pair.base.metrics.all;
@@ -267,13 +335,13 @@ function validationTable(study: StudyResult): string {
 const needed = (s: Significance, minTrades: number): string => (s.tradesNeeded === null ? '-' : String(Math.max(s.tradesNeeded, minTrades)));
 
 /** Variantes probadas y t de cada corrida (en R por operación): el protocolo de `docs/backtest.md`. */
-function significanceSection(rows: readonly { label: string; run: RunSummary }[], protocol: Protocol): string {
+function significanceSection(rows: readonly { label: string; trades: readonly BacktestTrade[] }[], protocol: Protocol): string {
   const { validation, variants } = protocol;
-  const body = rows.map(({ label, run }) => {
-    const s = significanceOf(run, protocol);
+  const body = rows.map(({ label, trades }) => {
+    const s = significanceOf(trades, protocol);
     return [label, String(s.n), s.mean.toFixed(3), s.t === null ? '-' : s.t.toFixed(2), conclusionOf(s), needed(s, protocol.minTrades)];
   });
-  const tried = `Variantes probadas en períodos que se superponen (con esta corrida): grid ${variants.grid}, dca ${variants.dca}.`;
+  const tried = `Variantes probadas en períodos que se superponen (con esta corrida): grid ${variants.grid}, dca ${variants.dca}${variants.breakout === undefined ? '' : `, breakout ${variants.breakout}`}.`;
   const rule = `Ventaja real solo con t > ${validation.minTStatistic}, al menos ${protocol.minTrades} operaciones y las necesarias según la fórmula; por debajo, ${NOT_CONCLUSIVE}. El papel prueba la ejecución, no la ventaja. ` +
     `Operaciones necesarias: el mayor entre el mínimo y el total para llegar a ese t (z de potencia ${validation.powerZ}).`;
   return `${tried}\n${rule}\n${table(['Estrategia', 'n', 'Media R', 't', 'Conclusión', 'Operaciones necesarias'], body)}`;
@@ -284,14 +352,18 @@ function signalsLines(label: string, run: RunSummary): string {
   const codes = Object.entries(s.rejected).sort((a, b) => b[1] - a[1]);
   const header = `${label}: emitidas ${s.emitted}, tomadas ${s.taken}, huecos saltados ${s.skippedGap}`;
   const body = codes.length === 0 ? '  sin rechazos' : table(['Rechazo', 'Cantidad'], codes.map(([code, n]) => [code, String(n)])).replace(/^/gm, '  ');
-  return `${header}\n${body}\n${noSetupsLine(run)}\n${minimumLine(run)}\n  Señales tomadas que no se abrieron (hueco o fin del período): ${run.dataNotes.entriesDropped}`;
+  const dropped = `  Señales tomadas que no se abrieron (hueco o fin del período): ${run.dataNotes.entriesDropped}`;
+  return [header, body, noSetupsLine(run), minimumLine(run), breakoutOrdersLine(run), dropped].filter((line) => line !== '').join('\n');
 }
 
 /** "Sin setup" por la tendencia diaria: no son señales emitidas ni rechazos; el filtro frenó un retroceso ya encontrado. */
 function noSetupsLine(run: RunSummary): string {
+  const unit = run.params.strategies.includes('breakout')
+    ? 'DCA y Grid: una por vela de 1h con retroceso; breakout: una por cierre de 4h o 1d'
+    : 'una por vela de 1h con retroceso';
   const codes = Object.entries(run.noSetups).sort((a, b) => b[1] - a[1]);
   const detail = codes.length === 0 ? 'ninguno' : codes.map(([code, n]) => `${code} ${n}`).join(', ');
-  return `  Sin setup por la tendencia diaria (no cuentan como señales; una por vela de 1h con retroceso): ${detail}`;
+  return `  Sin setup por la tendencia diaria (no cuentan como señales; ${unit}): ${detail}`;
 }
 
 const total = (histogram: Record<number, number>): number => Object.values(histogram).reduce((a, b) => a + b, 0);
@@ -303,7 +375,14 @@ function minimumLine(run: RunSummary): string {
     run.params.strategies.includes('grid') ? `Grid con el mínimo de grillas: ${planStats.gridsAtMin} de ${total(planStats.gridsHistogram)}` : '',
     run.params.strategies.includes('dca') ? `DCA con el mínimo de órdenes: ${planStats.dcaAtMin} de ${total(planStats.dcaOrderCountHistogram)}` : '',
   ].filter(Boolean);
-  return `  ${parts.join('; ')}`;
+  return parts.length === 0 ? '' : `  ${parts.join('; ')}`;
+}
+
+/** Qué pasó con cada orden límite del breakout (vacío si la corrida no lo incluye). */
+function breakoutOrdersLine(run: RunSummary): string {
+  const orders = run.breakoutDetail?.orders;
+  if (orders === undefined) return '';
+  return `  Órdenes del breakout: puestas ${orders.placed}, llenas ${orders.filled}, vencidas ${orders.expired}, canceladas por el stop ${orders.cancelledGap}`;
 }
 
 function pauseLine(run: RunSummary): string {
@@ -333,17 +412,18 @@ const range = (p: { from: number; to: number }): string => `${day(p.from)} a ${d
 /** Tablas del estudio para la consola: qué mide, optimización, validación, significancia, señales y escalera. */
 export function renderStudy(study: StudyResult, protocol: Protocol): string {
   const { chosen } = study.optimization;
-  const signals = (['dca', 'grid'] as const).flatMap((s) => {
+  const signals = STRATEGY_ORDER.flatMap((s) => {
     const pair = study.validation[s];
     return pair === undefined ? [] : [signalsLines(s, pair.base)];
   });
-  const first = study.validation.dca ?? study.validation.grid;
+  const first = study.validation.dca ?? study.validation.grid ?? study.validation.breakout;
   const significant = [
-    ...(['dca', 'grid'] as const).flatMap((s) => {
+    ...STRATEGY_ORDER.flatMap((s) => {
       const pair = study.validation[s];
-      return pair === undefined ? [] : [{ label: s, run: pair.base }];
+      return pair === undefined ? [] : [{ label: s, trades: pair.base.trades }];
     }),
-    ...(study.validation.combined === undefined ? [] : [{ label: 'combinada', run: study.validation.combined }]),
+    ...(study.validation.breakout === undefined ? [] : [{ label: 'breakout (todo el período)', trades: study.breakoutFullPeriod?.trades ?? [] }]),
+    ...(study.validation.combined === undefined ? [] : [{ label: 'combinada', trades: study.validation.combined.trades }]),
   ];
   return [
     section('Qué mide y qué no', WHAT_IT_MEASURES),
@@ -352,13 +432,15 @@ export function renderStudy(study: StudyResult, protocol: Protocol): string {
       [
         optimizationTable('DCA: take profit', study.optimization.dca, chosen.dca, chosen.lowSample.dca, pct),
         optimizationTable('Grid: rango en velas de 4h', study.optimization.grid, chosen.grid, chosen.lowSample.grid, String),
+        breakoutOptimizationTable(study.optimization.breakout),
       ]
         .filter(Boolean)
         .join('\n\n'),
     ),
     section(`Validación (${range(study.split.validation)}, una sola vez con los valores elegidos)`, validationTable(study)),
     first === undefined ? '' : section('Caída de la etapa (corrida fija)', pauseLine(first.base)),
-    section('Significancia (validación)', significanceSection(significant, protocol)),
+    section('Significancia', significanceSection(significant, protocol)),
+    study.breakoutFullPeriod === undefined ? '' : section('Breakout: todo el período (corrida continua)', breakoutFullPeriodSection(study.breakoutFullPeriod)),
     section(`Señales con $${study.ladder.fixedCapital} (validación)`, signals.join('\n')),
     section(`Escalera (${range(study.ladder.period)}, informativa)`, ladderLines(study.ladder)),
   ]
@@ -381,7 +463,7 @@ export function renderSingle(single: SingleRun, protocol: Protocol): string {
       'Con costos de estrés (x2: comisión, deslizamiento)',
       table(['Estrategia', 'n', 'Exp. USDT', 'Exp. R'], [[label, String(stress.n), usdt(stress.expectancyUsdt), stress.expectancyR.toFixed(3)]]),
     ),
-    section('Significancia', significanceSection([{ label, run }], protocol)),
+    section('Significancia', significanceSection([{ label, trades: run.trades }], protocol)),
     section('Señales', signalsLines(label, run)),
     section(run.capitalMode === 'ladder' ? 'Escalera' : 'Caída de la etapa', run.capitalMode === 'ladder' ? ladderLines(run) : pauseLine(run)),
   ].join('\n');

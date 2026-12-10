@@ -497,6 +497,21 @@ describe('advise: breakout (casos extra)', () => {
     expect(advise(breakoutInput({ riskState }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
   });
 
+  it('T que no es una fecha válida (NaN): risk:invalid_input, no breakout:invalid_candles', () => {
+    const riskState = { ...breakoutRisk, now: Number.NaN };
+    expect(advise(breakoutInput({ riskState }))).toMatchObject({ kind: 'risk_rejected', code: 'risk:invalid_input' });
+  });
+
+  it.each([
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['-Infinity', Number.NEGATIVE_INFINITY],
+    ['Date inválida', new Date('no es fecha')],
+  ])('T = %s: risk:invalid_input', (_name, now) => {
+    const advice = advise(breakoutInput({ riskState: { ...breakoutRisk, now } }));
+    expect(advice).toMatchObject({ kind: 'risk_rejected', code: 'risk:invalid_input' });
+    expect(advice).not.toHaveProperty('plan');
+  });
+
   it('T mucho después del cierre de la última vela (velas viejas): breakout:invalid_candles', () => {
     const riskState = { ...breakoutRisk, now: CLOSE_4H + 3 * 86_400_000 };
     expect(advise(breakoutInput({ riskState }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });

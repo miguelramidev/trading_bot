@@ -1,6 +1,7 @@
 // Prueba los argumentos de `pnpm backtest` (TB-16, parte 7): `parseBacktestArgs` convierte la línea de comandos en un pedido y rechaza,
 // con un error que lleva el uso, lo que falta, lo inválido y las combinaciones que no van. El reloj entra por parámetro: sin hora real.
 import { describe, expect, it } from 'vitest';
+import { defaultBreakoutConfig } from '../config/breakout.js';
 import { BACKTEST_USAGE, BacktestArgsError, parseBacktestArgs } from './backtest-args.js';
 
 const DEFAULT_SYMBOLS = ['SOLUSDT', 'BTCUSDT'];
@@ -51,16 +52,69 @@ describe('parseBacktestArgs: pedido válido', () => {
     expect(parse(valid).command).toEqual({ strategy: 'dca', symbol: 'SOLUSDT', from: '2025-01-01', to: '2025-06-30', mode: 'study' });
   });
 
-  it('--strategy all pide grid y dca; grid pide solo grid', () => {
-    expect(parseBacktestArgs(['--strategy', 'all', ...without('--strategy')], DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca']);
+  it('--strategy all pide grid, dca y breakout; grid pide solo grid', () => {
+    expect(parseBacktestArgs(['--strategy', 'all', ...without('--strategy')], DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca', 'breakout']);
     expect(parse(['--strategy', 'grid', ...without('--strategy')]).strategies).toEqual(['grid']);
   });
 
   it('--strategy all deja afuera el Grid mientras está pausado (por defecto) y lo incluye si está habilitado', () => {
     const argv = ['--strategy', 'all', ...without('--strategy')];
-    expect(parse(argv).strategies).toEqual(['dca']);
-    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca']);
-    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, false).strategies).toEqual(['dca']);
+    expect(parse(argv).strategies).toEqual(['dca', 'breakout']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca', 'breakout']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, false).strategies).toEqual(['dca', 'breakout']);
+  });
+
+  it('--strategy breakout pide solo el breakout', () => {
+    expect(parse(['--strategy', 'breakout', ...without('--strategy')]).strategies).toEqual(['breakout']);
+  });
+
+  it('--breakout-timeframe vale en study y en single, con breakout o all', () => {
+    const rest = without('--strategy');
+    expect(parse(['--strategy', 'breakout', ...rest, '--breakout-timeframe', '1d']).breakoutTimeframe).toBe('1d');
+    expect(parse(['--strategy', 'all', ...rest, '--breakout-timeframe', '4h', '--mode', 'single']).breakoutTimeframe).toBe('4h');
+    expect(parse(['--strategy', 'breakout', ...rest]).breakoutTimeframe).toBeUndefined();
+  });
+
+  it('--breakout-timeframe da error sin breakout o con un valor que no es 4h ni 1d', () => {
+    const rest = without('--strategy');
+    expect(messageOf(['--strategy', 'dca', ...rest, '--breakout-timeframe', '4h'])).toContain('--breakout-timeframe solo se usa');
+    expect(messageOf(['--strategy', 'breakout', ...rest, '--breakout-timeframe', '1h'])).toContain('debe ser 4h o 1d');
+  });
+
+  it('--breakout-timeframe: 4h y 1d en study y en single con breakout, y all con el Grid habilitado', () => {
+    const rest = without('--strategy');
+    for (const mode of [[], ['--mode', 'single']]) {
+      for (const tf of ['4h', '1d'] as const) {
+        expect(parse(['--strategy', 'breakout', ...rest, ...mode, '--breakout-timeframe', tf]).breakoutTimeframe).toBe(tf);
+      }
+    }
+    expect(parseBacktestArgs(['--strategy', 'all', ...rest, '--breakout-timeframe', '1d'], DEFAULT_SYMBOLS, NOW, true).breakoutTimeframe).toBe('1d');
+  });
+
+  it('sin --breakout-timeframe la temporalidad de la config es 4h', () => {
+    expect(defaultBreakoutConfig.timeframe).toBe('4h');
+    expect(parse(['--strategy', 'breakout', ...without('--strategy'), '--mode', 'single']).breakoutTimeframe).toBeUndefined();
+  });
+
+  it('--breakout-timeframe da error con grid y con dca, en study y en single', () => {
+    for (const strategy of ['grid', 'dca']) {
+      for (const mode of [[], ['--mode', 'single']]) {
+        expect(messageOf(['--strategy', strategy, ...without('--strategy'), ...mode, '--breakout-timeframe', '4h'])).toContain('--breakout-timeframe solo se usa');
+      }
+    }
+  });
+
+  it.each(['1h', '', '4H', '1D', '15m', '1d ', 'abc'])('--breakout-timeframe rechaza el valor "%s"', (value) => {
+    const message = messageOf(['--strategy', 'breakout', ...without('--strategy'), '--breakout-timeframe', value]);
+    expect(message).toContain('debe ser 4h o 1d');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('--breakout-timeframe repetida o sin valor da error', () => {
+    const base = ['--strategy', 'breakout', ...without('--strategy')];
+    // node:util parseArgs no rechaza la repetición: se queda con el último valor; si el último es inválido, error.
+    expect(() => parse([...base, '--breakout-timeframe', '4h', '--breakout-timeframe', '1h'])).toThrow(BacktestArgsError);
+    expect(() => parse([...base, '--breakout-timeframe'])).toThrow(BacktestArgsError);
   });
 
   it('--strategy grid sigue valiendo con el Grid pausado', () => {
@@ -316,7 +370,7 @@ describe('parseBacktestArgs: errores', () => {
   });
 
   it('el uso nombra todas las opciones', () => {
-    for (const flag of ['--strategy', '--symbol', '--from', '--to', '--mode', '--dca-tp', '--dca-orders', '--dca-min-stop', '--daily-filter', '--grid-range', '--capital']) {
+    for (const flag of ['--strategy', '--symbol', '--from', '--to', '--mode', '--dca-tp', '--dca-orders', '--dca-min-stop', '--daily-filter', '--grid-range', '--capital', '--breakout-timeframe']) {
       expect(BACKTEST_USAGE).toContain(flag);
     }
   });

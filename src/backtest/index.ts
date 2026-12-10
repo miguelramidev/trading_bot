@@ -10,7 +10,7 @@ export {
   stepDirect,
   stepDirectPending,
 } from './direct-sim.js';
-export type { DirectOpenResult, DirectPendingResult } from './direct-sim.js';
+export type { DirectCancelCode, DirectOpenResult, DirectPendingResult } from './direct-sim.js';
 export { applyGridFunding, closeGridAtClose, closeGridAtOpen, markGridToMarket, openGrid, stepGrid } from './grid-sim.js';
 export { createAccount, pauseAccount, recordClosedTrade, riskStateOf, signalCapital } from './account.js';
 export type { Account, AccountRules, CapitalMode, StageRecord } from './account.js';
@@ -19,7 +19,7 @@ export type { BacktestData, DataRequest, RawSymbolData, SymbolData } from './dat
 export { runBacktest } from './engine.js';
 export type { BacktestTrade, PlanStats, RunEndReason, RunResult, RunSpec } from './engine.js';
 export { choosePlateau, costsOf, runSingle, runStudy, splitPeriod } from './study.js';
-export type { Approval, DcaDetail, GridDetail, OptimizationRow, Period, PlateauChoice, RunSummary, SingleRun, StudyConfigs, StudyRequest, StudyResult, StudyStrategy } from './study.js';
+export type { Approval, BreakoutDetail, BreakoutFullPeriod, BreakoutOptimization, FullPeriodMetrics, DcaDetail, GridDetail, OptimizationRow, Period, PlateauChoice, RunSummary, SingleRun, StudyConfigs, StudyRequest, StudyResult, StudyStrategy } from './study.js';
 export { FILL_RULES, NOT_CONCLUSIVE, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson } from './report.js';
 export type { JsonReport, Protocol, ReportMeta } from './report.js';
 export { countVariants, parseVariantLines, variantLine, variantRecordOf } from './variants.js';
@@ -30,10 +30,9 @@ export type {
   Costs,
   DcaPosition,
   DirectClosedPosition,
-  DirectEntry,
+  DirectOrder,
   DirectPendingOrder,
   DirectPosition,
-  DirectRejectionCode,
   DirectSignal,
   ExitReason,
   FundingCharge,
