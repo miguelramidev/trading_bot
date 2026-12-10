@@ -383,8 +383,8 @@ describe('caída con un solo onDown por caída: market_data_stalled y vuelta a l
     expect(logged(logger, 'gap_filled')).toHaveLength(1);
   });
 
-  it('la configuración por defecto es la de 5 pares y 2 temporalidades (10 series)', () => {
+  it('la configuración por defecto es la de 5 pares y 3 temporalidades (15 series)', () => {
     expect(defaultMarketConfig.symbols).toHaveLength(5);
-    expect(defaultMarketConfig.intervals).toEqual(['1h', '4h']);
+    expect(defaultMarketConfig.intervals).toEqual(['1h', '4h', '1d']);
   });
 });

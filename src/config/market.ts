@@ -12,8 +12,8 @@ export const marketConfigSchema = z
       .array(z.string().regex(/^[A-Z0-9]+USDT$/))
       .min(1)
       .default(['SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'NEARUSDT', 'AAVEUSDT']),
-    /** Temporalidades en vivo; no vacía y sin repetidos. */
-    intervals: z.array(z.enum(INTERVALS)).min(1).default(['1h', '4h']),
+    /** Temporalidades en vivo; no vacía y sin repetidos. El DCA necesita la tendencia diaria, así que el modo papel sigue 1h, 4h y 1d. */
+    intervals: z.array(z.enum(INTERVALS)).min(1).default(['1h', '4h', '1d']),
     /** Velas por serie al arrancar y tope en memoria (Binance entrega hasta 1500 por pedido). */
     historyCandles: positiveInt.max(1500).default(1000),
     /** Base del REST de Binance. */
