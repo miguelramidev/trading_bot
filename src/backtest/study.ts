@@ -3,6 +3,7 @@
 // take profit del DCA y el rango del Grid por meseta, valida una sola vez (con costos normales y ×2) y corre la escalera sobre todo el
 // período. Sin reloj, red ni base. Montos en USDT; porcentajes como fracción; tiempos en ms UTC.
 import type { BacktestConfig } from '../config/backtest.js';
+import type { BreakoutConfig } from '../config/breakout.js';
 import type { DcaConfig } from '../config/dca.js';
 import type { GridConfig } from '../config/grid.js';
 import type { RiskConfig } from '../config/risk.js';
@@ -13,12 +14,13 @@ import {
   type EquityPoint,
   type Metrics,
   type MetricsOptions,
+  type MetricsStrategy,
   type SignalSummary,
 } from '../metrics/index.js';
 import type { StageRecord } from './account.js';
 import { scaleCosts } from './costs.js';
 import type { BacktestData } from './data.js';
-import { runBacktest, type BacktestTrade, type PlanStats, type RunEndReason, type RunResult, type RunSpec } from './engine.js';
+import { runBacktest, type BacktestTrade, type BreakoutOrderCounts, type PlanStats, type RunEndReason, type RunResult, type RunSpec } from './engine.js';
 import type { Costs } from './types.js';
 
 const DAY_MS = 86_400_000;
@@ -27,7 +29,7 @@ const DAY_MS = 86_400_000;
 const LOSS_OVER_PLANNED_EPSILON = 1e-9;
 
 /** Estrategia que se puede correr. */
-export type StudyStrategy = 'grid' | 'dca';
+export type StudyStrategy = 'grid' | 'dca' | 'breakout';
 
 /** Período `[from, to)` en ms UTC (`to` no incluido). */
 export interface Period {
@@ -43,10 +45,11 @@ export interface StudyRequest {
   to: number;
 }
 
-/** Configuración de la corrida. `grid`, `dca` y `risk` traen los valores por defecto; el estudio cambia solo el TP y el rango. */
+/** Configuración de la corrida. `grid`, `dca`, `breakout` y `risk` traen los valores por defecto; el estudio cambia solo el TP y el rango. */
 export interface StudyConfigs {
   grid: GridConfig;
   dca: DcaConfig;
+  breakout: BreakoutConfig;
   risk: RiskConfig;
   backtest: BacktestConfig;
 }
@@ -68,9 +71,14 @@ export interface GridDetail extends StrategyDetail {
   cyclesTotal: number;
 }
 
+/** Detalle del breakout: salidas, pérdidas mayores que 1R y qué pasó con cada orden límite puesta. */
+export interface BreakoutDetail extends StrategyDetail {
+  orders: BreakoutOrderCounts;
+}
+
 /** Resultado resumido de una corrida: métricas, señales, planes y las operaciones. */
 export interface RunSummary {
-  params: { strategies: readonly StudyStrategy[]; symbols: readonly string[]; dcaTakeProfitPct: number; gridRangeCandles: number };
+  params: { strategies: readonly MetricsStrategy[]; symbols: readonly string[]; dcaTakeProfitPct: number; gridRangeCandles: number };
   capitalMode: RunSpec['capitalMode'];
   period: Period;
   metrics: {
@@ -85,6 +93,8 @@ export interface RunSummary {
   planStats: PlanStats;
   dcaDetail: DcaDetail;
   gridDetail: GridDetail;
+  /** Solo si la corrida incluye el breakout. */
+  breakoutDetail?: BreakoutDetail;
   endReason: RunEndReason;
   finalCapital: number;
   /** Solo en la escalera. */
@@ -118,6 +128,34 @@ export interface PlateauChoice {
   lowSample: boolean;
 }
 
+/** La "optimización" del breakout: no hay candidatos, es una sola corrida en el tramo de optimización con la temporalidad de la config. */
+export interface BreakoutOptimization {
+  timeframe: BreakoutConfig['timeframe'];
+  run: RunSummary;
+  /** La misma corrida con los costos de estrés (x2), para la expectativa de todo el período con x2. */
+  costsX2: RunSummary;
+}
+
+/** Métricas del breakout en una corrida continua sobre todo el período. */
+export interface FullPeriodMetrics {
+  n: number;
+  winRate: number;
+  expectancyUsdt: number;
+  expectancyR: number;
+  /** Del patrimonio valuado al mercado al cierre de cada vela de 1h en la corrida continua: la misma definición que `--mode single` (el DCA de referencia). */
+  maxDrawdownPct: number;
+}
+
+/** El breakout sobre todo el período: lo que la hipótesis de TB-34 compara con el DCA. */
+export interface BreakoutFullPeriod {
+  base: FullPeriodMetrics;
+  costsX2: FullPeriodMetrics;
+  /** Órdenes límite de la corrida continua (costos normales). */
+  orders: BreakoutOrderCounts;
+  /** Operaciones de la corrida continua (costos normales): de ahí sale el t de todo el período. */
+  trades: BacktestTrade[];
+}
+
 /** Condiciones de aprobación de una estrategia, cada una por separado. */
 export interface Approval {
   expectancyPositive: boolean;
@@ -135,15 +173,20 @@ export interface StudyResult {
     dca: OptimizationRow[];
     grid: OptimizationRow[];
     chosen: { dca: number | null; grid: number | null; lowSample: { dca: boolean; grid: boolean } };
+    /** Solo si el estudio incluye el breakout. */
+    breakout?: BreakoutOptimization;
   };
   validation: {
     dca?: { base: RunSummary; costsX2: RunSummary };
     grid?: { base: RunSummary; costsX2: RunSummary };
-    /** Solo con las dos estrategias: comparten la cuenta, como en la realidad. */
+    breakout?: { base: RunSummary; costsX2: RunSummary };
+    /** Solo con más de una estrategia: comparten la cuenta, como en la realidad. */
     combined?: RunSummary;
   };
   ladder: RunSummary;
-  approval: { dca?: Approval; grid?: Approval };
+  approval: { dca?: Approval; grid?: Approval; breakout?: Approval };
+  /** Solo con breakout. */
+  breakoutFullPeriod?: BreakoutFullPeriod;
 }
 
 /** Costos de ejecución de los simuladores: comisión maker del Grid, taker y deslizamiento de `risk`. */
@@ -216,6 +259,15 @@ function gridDetailOf(trades: readonly BacktestTrade[]): GridDetail {
   };
 }
 
+function breakoutDetailOf(trades: readonly BacktestTrade[], orders: BreakoutOrderCounts | undefined): BreakoutDetail {
+  const breakout = trades.filter((t) => t.strategy === 'breakout');
+  return {
+    byExitReason: countBy(breakout, (t) => t.exitReason),
+    lossOverPlanned: breakout.filter(lostMoreThanPlanned).length,
+    orders: orders ?? { placed: 0, filled: 0, expired: 0, cancelledGap: 0 },
+  };
+}
+
 /** Resume el resultado del motor: métricas (totales y por grupo), señales, planes y detalle por estrategia. */
 function summarize(result: RunResult, spec: RunSpec, configs: StudyConfigs): RunSummary {
   const opts: Omit<MetricsOptions, 'equity'> = {
@@ -242,6 +294,7 @@ function summarize(result: RunResult, spec: RunSpec, configs: StudyConfigs): Run
     planStats: result.planStats,
     dcaDetail: dcaDetailOf(result.trades),
     gridDetail: gridDetailOf(result.trades),
+    ...(spec.strategies.includes('breakout') ? { breakoutDetail: breakoutDetailOf(result.trades, result.dataNotes.breakoutOrders) } : {}),
     endReason: result.endReason,
     finalCapital: result.finalCapital,
     ladderStages: result.ladder?.stages ?? null,
@@ -273,6 +326,7 @@ function runOnce(data: BacktestData, request: StudyRequest, configs: StudyConfig
       grid: { ...configs.grid, rangeCandles: options.gridRangeCandles },
       dca: { ...configs.dca, takeProfitPct: options.dcaTakeProfitPct },
       risk: configs.risk,
+      breakout: configs.breakout,
     },
     costs: options.costs,
     capitalMode: options.capitalMode,
@@ -333,11 +387,33 @@ function defaultOf(candidates: readonly number[], configValue: number): number {
   return candidates.includes(configValue) ? configValue : (candidates[0] ?? configValue);
 }
 
-function approve(strategy: StudyStrategy, study: Pick<StudyResult, 'optimization' | 'validation'>, configs: BacktestConfig): Approval {
-  const validation = study.validation[strategy]?.base.metrics.all;
+/** Métricas de la optimización de una estrategia con el valor elegido (el breakout: su única corrida). */
+function optimizationMetrics(strategy: StudyStrategy, study: Pick<StudyResult, 'optimization'>): Metrics | undefined {
+  if (strategy === 'breakout') return study.optimization.breakout?.run.metrics.all;
   const rows = strategy === 'dca' ? study.optimization.dca : study.optimization.grid;
   const chosen = strategy === 'dca' ? study.optimization.chosen.dca : study.optimization.chosen.grid;
-  const optimization = rows.find((r) => r.value === chosen)?.metrics;
+  return rows.find((r) => r.value === chosen)?.metrics;
+}
+
+/** Métricas de una corrida continua, con el drawdown del patrimonio valuado al mercado (como `--mode single`). */
+function fullPeriodMetrics(run: RunSummary): FullPeriodMetrics {
+  const m = run.metrics.all;
+  return { n: m.n, winRate: m.winRate, expectancyUsdt: m.expectancyUsdt, expectancyR: m.expectancyR, maxDrawdownPct: m.maxDrawdownPct };
+}
+
+/** Todo el período del breakout: una corrida continua sobre `[from, to)` (base y x2), igual que la referencia del DCA. */
+function breakoutFullPeriodOf(base: RunSummary, costsX2: RunSummary): BreakoutFullPeriod {
+  return {
+    base: fullPeriodMetrics(base),
+    costsX2: fullPeriodMetrics(costsX2),
+    orders: base.breakoutDetail?.orders ?? { placed: 0, filled: 0, expired: 0, cancelledGap: 0 },
+    trades: base.trades,
+  };
+}
+
+function approve(strategy: StudyStrategy, study: Pick<StudyResult, 'optimization' | 'validation'>, configs: BacktestConfig): Approval {
+  const validation = study.validation[strategy]?.base.metrics.all;
+  const optimization = optimizationMetrics(strategy, study);
   const trades = (optimization?.n ?? 0) + (validation?.n ?? 0);
   const expectancyPositive = (validation?.expectancyUsdt ?? 0) > 0;
   const drawdownBelowMax =
@@ -367,6 +443,7 @@ export function runStudy(data: BacktestData, request: StudyRequest, configs: Stu
   });
   const hasDca = request.strategies.includes('dca');
   const hasGrid = request.strategies.includes('grid');
+  const hasBreakout = request.strategies.includes('breakout');
   const run = (options: RunOptions): RunSummary => runOnce(data, request, configs, options);
 
   const dcaDefault = defaultOf(backtest.dcaTakeProfitCandidates, configs.dca.takeProfitPct);
@@ -381,6 +458,11 @@ export function runStudy(data: BacktestData, request: StudyRequest, configs: Stu
         run(base(['grid'], split.optimization, dcaDefault, range)).metrics.all,
       )
     : { rows: [], chosen: null, lowSample: false };
+  // Sin candidatos: una sola corrida en el tramo de optimización, con la temporalidad de la config.
+  const breakoutOptions = base(['breakout'], split.optimization, dcaDefault, gridDefault);
+  const breakoutOpt: BreakoutOptimization | undefined = hasBreakout
+    ? { timeframe: configs.breakout.timeframe, run: run(breakoutOptions), costsX2: run({ ...breakoutOptions, costs: stressCosts }) }
+    : undefined;
   const dcaTp = dcaOpt.chosen ?? dcaDefault;
   const gridRange = gridOpt.chosen ?? gridDefault;
 
@@ -391,8 +473,12 @@ export function runStudy(data: BacktestData, request: StudyRequest, configs: Stu
   const validation: StudyResult['validation'] = {
     ...(hasDca ? { dca: validateOne('dca') } : {}),
     ...(hasGrid ? { grid: validateOne('grid') } : {}),
-    ...(hasDca && hasGrid ? { combined: run(base(request.strategies, split.validation, dcaTp, gridRange)) } : {}),
+    ...(hasBreakout ? { breakout: validateOne('breakout') } : {}),
+    ...(request.strategies.length > 1 ? { combined: run(base(request.strategies, split.validation, dcaTp, gridRange)) } : {}),
   };
+  // Todo el período del breakout: una corrida continua (no suma variantes; no hay parámetros elegidos).
+  const fullOptions = base(['breakout'], { from: request.from, to: request.to }, dcaTp, gridRange);
+  const fullBreakout = hasBreakout ? { base: run(fullOptions), costsX2: run({ ...fullOptions, costs: stressCosts }) } : undefined;
   const ladder = run({ ...base(request.strategies, { from: request.from, to: request.to }, dcaTp, gridRange), capitalMode: 'ladder' });
 
   const partial = {
@@ -400,6 +486,7 @@ export function runStudy(data: BacktestData, request: StudyRequest, configs: Stu
       dca: dcaOpt.rows,
       grid: gridOpt.rows,
       chosen: { dca: dcaOpt.chosen, grid: gridOpt.chosen, lowSample: { dca: dcaOpt.lowSample, grid: gridOpt.lowSample } },
+      ...(breakoutOpt === undefined ? {} : { breakout: breakoutOpt }),
     },
     validation,
   };
@@ -407,6 +494,11 @@ export function runStudy(data: BacktestData, request: StudyRequest, configs: Stu
     split,
     ...partial,
     ladder,
-    approval: { ...(hasDca ? { dca: approve('dca', partial, backtest) } : {}), ...(hasGrid ? { grid: approve('grid', partial, backtest) } : {}) },
+    ...(fullBreakout === undefined ? {} : { breakoutFullPeriod: breakoutFullPeriodOf(fullBreakout.base, fullBreakout.costsX2) }),
+    approval: {
+      ...(hasDca ? { dca: approve('dca', partial, backtest) } : {}),
+      ...(hasGrid ? { grid: approve('grid', partial, backtest) } : {}),
+      ...(hasBreakout ? { breakout: approve('breakout', partial, backtest) } : {}),
+    },
   };
 }

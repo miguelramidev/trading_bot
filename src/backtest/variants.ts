@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { StudyConfigs } from './study.js';
 
 /** Estrategias que se cuentan. */
-const STRATEGIES = ['grid', 'dca'] as const;
+const STRATEGIES = ['grid', 'dca', 'breakout'] as const;
 type CountedStrategy = (typeof STRATEGIES)[number];
 
 const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -28,7 +28,8 @@ const variantRecordSchema = z.strictObject({
 export type VariantRecord = z.infer<typeof variantRecordSchema>;
 
 /** Variantes probadas por estrategia en los períodos que se superponen con el pedido. */
-export type VariantCount = Record<CountedStrategy, number>;
+/** `breakout` solo aparece si se pidió en la consulta (así el conteo de Grid y DCA no cambia). */
+export type VariantCount = Record<'grid' | 'dca', number> & { breakout?: number };
 
 /** Estrategias y período (AAAA-MM-DD, inclusive) del que se quiere el conteo. */
 export interface VariantQuery {
@@ -69,10 +70,10 @@ export function variantLine(record: VariantRecord): string {
  * `[from, to]` (superposición inclusive: compartir un solo día cuenta). Las estrategias no pedidas quedan en 0.
  */
 export function countVariants(records: readonly VariantRecord[], query: VariantQuery): VariantCount {
-  const counts: VariantCount = { grid: 0, dca: 0 };
+  const counts: VariantCount = { grid: 0, dca: 0, ...(query.strategies.includes('breakout') ? { breakout: 0 } : {}) };
   for (const record of records) {
     if (record.from > query.to || query.from > record.to) continue;
-    for (const strategy of query.strategies) counts[strategy] += record.tried[strategy] ?? 0;
+    for (const strategy of query.strategies) counts[strategy] = (counts[strategy] ?? 0) + (record.tried[strategy] ?? 0);
   }
   return counts;
 }
@@ -89,7 +90,8 @@ export interface VariantRun {
 
 /**
  * Arma el registro de una corrida. El estudio prueba todos los candidatos de cada estrategia (`dcaTakeProfitCandidates`,
- * `gridRangeCandidates`); la corrida suelta, un solo valor (el de `configs`, con lo que haya pedido el comando).
+ * `gridRangeCandidates`); la corrida suelta, un solo valor (el de `configs`, con lo que haya pedido el comando). El breakout no tiene
+ * candidatos: cuenta 1 variante por corrida, la de su temporalidad (`breakoutTimeframe`).
  */
 export function variantRecordOf(run: VariantRun, configs: StudyConfigs, at: number): VariantRecord {
   const study = run.mode === 'study';
@@ -108,6 +110,10 @@ export function variantRecordOf(run: VariantRun, configs: StudyConfigs, at: numb
     tried['grid'] = study ? configs.backtest.gridRangeCandidates.length : 1;
     if (study) params['gridRangeCandidates'] = configs.backtest.gridRangeCandidates;
     else params['gridRangeCandles'] = configs.grid.rangeCandles;
+  }
+  if (run.strategies.includes('breakout')) {
+    tried['breakout'] = 1;
+    params['breakoutTimeframe'] = configs.breakout.timeframe;
   }
   return { at: new Date(at).toISOString(), strategies: [...run.strategies], mode: run.mode, symbols: [...run.symbols], from: run.from, to: run.to, tried, params };
 }

@@ -25,6 +25,7 @@ import {
 } from '../backtest/index.js';
 import { defaultBacktestConfig } from '../config/backtest.js';
 import { defaultCandleCacheConfig } from '../config/candle-cache.js';
+import { defaultBreakoutConfig } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultMarketConfig } from '../config/market.js';
@@ -54,6 +55,7 @@ function configsOf(request: BacktestRequest): StudyConfigs {
       ...(request.dcaMinStopPct === undefined ? {} : { minStopDistancePct: request.dcaMinStopPct }),
       ...(request.dailyTrendFilter === undefined ? {} : { dailyTrendFilter: request.dailyTrendFilter }),
     },
+    breakout: { ...defaultBreakoutConfig, ...(request.breakoutTimeframe === undefined ? {} : { timeframe: request.breakoutTimeframe }) },
     risk: defaultRiskConfig,
     backtest: defaultBacktestConfig,
   };

@@ -2,8 +2,8 @@
 // No dependen del backtest: TB-15 los reutiliza con las operaciones de papel y real que registre `tracking/`.
 // Montos en USDT; porcentajes como fracción (0.015 = 1,5%); fechas en milisegundos UTC.
 
-/** Estrategia que generó la operación. */
-export type MetricsStrategy = 'grid' | 'dca';
+/** Estrategia que generó la operación (el breakout es una operación directa, sin bot de Binance). */
+export type MetricsStrategy = 'grid' | 'dca' | 'breakout';
 
 /** Una operación cerrada. */
 export interface ClosedTrade {

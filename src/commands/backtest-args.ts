@@ -1,6 +1,7 @@
 // Argumentos de `pnpm backtest`: los lee con node:util parseArgs y los convierte en un BacktestRequest. Función pura: el reloj entra
 // por parámetro y los errores salen como BacktestArgsError con un mensaje en español y el uso.
 import { parseArgs } from 'node:util';
+import { parseBreakoutConfig, type BreakoutConfig } from '../config/breakout.js';
 import { parseDcaConfig } from '../config/dca.js';
 import { defaultGridConfig, parseGridConfig } from '../config/grid.js';
 import { INTERVAL_MS } from '../exchange/types.js';
@@ -15,11 +16,12 @@ export class BacktestArgsError extends Error {
 
 /** Texto de ayuda de `pnpm backtest`. */
 export const BACKTEST_USAGE = [
-  'Uso: pnpm backtest --strategy <grid|dca|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD>',
-  '                    [--mode study|single] [--dca-tp <fracción>] [--dca-orders <n|min-max>]\n                    [--dca-min-stop <fracción>] [--daily-filter on|off] [--grid-range <30-50>] [--capital fixed|ladder]',
-  '  --strategy all corre las estrategias habilitadas (hoy solo DCA: el Grid está en pausa, TB-28); --strategy grid lo corre igual.',
+  'Uso: pnpm backtest --strategy <grid|dca|breakout|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD>',
+  '                    [--mode study|single] [--dca-tp <fracción>] [--dca-orders <n|min-max>]\n                    [--dca-min-stop <fracción>] [--daily-filter on|off] [--grid-range <30-50>] [--capital fixed|ladder]\n                    [--breakout-timeframe 4h|1d]',
+  '  --strategy all corre las estrategias habilitadas (DCA y breakout: el Grid está en pausa, TB-28); --strategy grid lo corre igual.',
+  '  --breakout-timeframe elige la temporalidad del breakout (por defecto la de la config); vale en study y en single y es la variante que se prueba.',
   '  --mode study (por defecto): estudio completo (optimización 70% / validación 30%).',
-  '  --mode single: una sola corrida; admite --dca-tp, --dca-orders, --grid-range y --capital. Con study dan error.',
+  '  --mode single: una sola corrida; admite --dca-tp, --dca-orders, --dca-min-stop, --daily-filter, --grid-range y --capital. Con study dan error.',
   '  --dca-orders <n> fija la cantidad exacta de órdenes DCA (1 a 5; Binance no acepta 0); <min>-<max> (por ejemplo 2-5) fija el rango del que elige el asesor.',
   '  --dca-min-stop es la distancia mínima del stop a la entrada del DCA (por defecto la de la config); --daily-filter on|off (por defecto on) prende o apaga el',
   '  filtro de tendencia diaria del DCA. Sin estas opciones corre la config actual: es otra variante del protocolo.',
@@ -30,7 +32,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Pedido de backtest ya validado. `to` es exclusivo (ms UTC); las fechas originales quedan en `command` para el JSON. */
 export interface BacktestRequest {
-  strategies: ('grid' | 'dca')[];
+  strategies: ('grid' | 'dca' | 'breakout')[];
   /** Pares pedidos; con `--symbol all`, los de `symbols` por defecto. */
   symbols: string[];
   from: number;
@@ -45,6 +47,8 @@ export interface BacktestRequest {
   /** Solo en `single`; `false` con `--daily-filter off`. */
   dailyTrendFilter?: boolean;
   gridRangeCandles?: number;
+  /** Temporalidad del breakout (`--breakout-timeframe`; vale en study y en single). Sin la opción queda `undefined`. */
+  breakoutTimeframe?: BreakoutConfig['timeframe'];
   /** Solo en `single` (por defecto `fixed`). */
   capital: 'fixed' | 'ladder';
   command: { strategy: string; symbol: string; from: string; to: string; mode: 'study' | 'single'; capital?: string };
@@ -64,10 +68,10 @@ function required(value: string | undefined, flag: string): string {
 }
 
 /** `all` deja afuera el Grid mientras esté pausado (TB-28); pedirlo con `--strategy grid` sigue valiendo. */
-function parseStrategies(text: string, gridEnabled: boolean): ('grid' | 'dca')[] {
-  if (text === 'grid' || text === 'dca') return [text];
-  if (text === 'all') return gridEnabled ? ['grid', 'dca'] : ['dca'];
-  throw new BacktestArgsError(`--strategy debe ser grid, dca o all; recibí "${text}".\n${BACKTEST_USAGE}`);
+function parseStrategies(text: string, gridEnabled: boolean): BacktestRequest['strategies'] {
+  if (text === 'grid' || text === 'dca' || text === 'breakout') return [text];
+  if (text === 'all') return gridEnabled ? ['grid', 'dca', 'breakout'] : ['dca', 'breakout'];
+  throw new BacktestArgsError(`--strategy debe ser grid, dca, breakout o all; recibí "${text}".\n${BACKTEST_USAGE}`);
 }
 
 function parseSymbols(text: string, defaults: readonly string[]): string[] {
@@ -143,6 +147,7 @@ export function parseBacktestArgs(
         'daily-filter': { type: 'string' },
         'grid-range': { type: 'string' },
         capital: { type: 'string' },
+        'breakout-timeframe': { type: 'string' },
       },
     }));
   } catch (error) {
@@ -177,6 +182,13 @@ export function parseBacktestArgs(
   if (dcaOnly.length > 0 && !strategies.includes('dca')) {
     throw new BacktestArgsError(`${dcaOnly.map((f) => `--${f}`).join(', ')} solo se usa si el DCA está entre las estrategias (--strategy dca o all).\n${BACKTEST_USAGE}`);
   }
+  const breakoutTimeframe = values['breakout-timeframe'];
+  if (breakoutTimeframe !== undefined && !strategies.includes('breakout')) {
+    throw new BacktestArgsError(`--breakout-timeframe solo se usa si el breakout está entre las estrategias (--strategy breakout o all).\n${BACKTEST_USAGE}`);
+  }
+  if (breakoutTimeframe !== undefined && breakoutTimeframe !== '4h' && breakoutTimeframe !== '1d') {
+    throw new BacktestArgsError(`--breakout-timeframe debe ser 4h o 1d; recibí "${breakoutTimeframe}".\n${BACKTEST_USAGE}`);
+  }
   const dailyFilter = values['daily-filter'];
   if (dailyFilter !== undefined && dailyFilter !== 'on' && dailyFilter !== 'off') {
     throw new BacktestArgsError(`--daily-filter debe ser on u off; recibí "${dailyFilter}".\n${BACKTEST_USAGE}`);
@@ -197,6 +209,7 @@ export function parseBacktestArgs(
     ...(dcaMinStop === undefined ? {} : { dcaMinStopPct: validated('--dca-min-stop', dcaMinStop, (v) => parseDcaConfig({ minStopDistancePct: v })) }),
     ...(dailyFilter === undefined ? {} : { dailyTrendFilter: dailyFilter === 'on' }),
     ...(gridRange === undefined ? {} : { gridRangeCandles: validated('--grid-range', gridRange, (v) => parseGridConfig({ rangeCandles: v })) }),
+    ...(breakoutTimeframe === undefined ? {} : { breakoutTimeframe: parseBreakoutConfig({ timeframe: breakoutTimeframe }).timeframe }),
     capital,
     command: { strategy, symbol, from: fromText, to: toText, mode, ...(mode === 'single' ? { capital } : {}) },
   };

@@ -25,7 +25,11 @@ interface AdviseBase {
   filters: SymbolFilters;
   /** Capital de la etapa en USDT. */
   capital: number;
-  /** Lo arma quien llama (backtest: la cuenta simulada; vivo: `tracking/`). `now` = T. */
+  /**
+   * Lo arma quien llama (backtest: la cuenta simulada; vivo: `tracking/`). `now` = T.
+   * En el breakout, `now` tiene que ser el cierre exacto del intervalo de la señal (`openTime + INTERVAL_MS[timeframe]` de la última
+   * vela cerrada), no el `closeTime` de Binance ni la hora del reloj.
+   */
   riskState: RiskState;
 }
 
@@ -137,6 +141,10 @@ const BREAKOUT_NO_DATA_REASON = 'Todavía no hay una lectura válida de la tende
 function planBreakoutAdvice(input: BreakoutAdviseInput): PlanOutcome<BreakoutSignalPlan> {
   const { configs, dailyTrend, fundingRate } = input;
   if (dailyTrend === 'sin_datos') return { kind: 'none', code: 'daily_trend_no_data', reason: BREAKOUT_NO_DATA_REASON };
+  const decidedAt = new Date(input.riskState.now).getTime();
+  if (!Number.isFinite(decidedAt)) {
+    return { kind: 'risk_rejected', code: 'risk:invalid_input', reason: 'La hora de la decisión (riskState.now) no es válida.' };
+  }
   const { timeframe } = configs.breakout;
   const candles = timeframe === '4h' ? input.candles4h : input.candles1d;
   const result = planBreakout(
@@ -145,7 +153,7 @@ function planBreakoutAdvice(input: BreakoutAdviseInput): PlanOutcome<BreakoutSig
       candles,
       dailyTrend,
       // T (`riskState.now`): `planBreakout` rechaza si la última vela no es la última cerrada en T.
-      decidedAt: new Date(input.riskState.now).getTime(),
+      decidedAt,
       capital: input.capital,
       filters: input.filters,
     },

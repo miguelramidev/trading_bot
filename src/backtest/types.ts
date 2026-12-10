@@ -1,7 +1,7 @@
 // Tipos de los simuladores de posición del backtest (TB-16, parte 5): costos, vela, posición abierta y cerrada.
 // Montos en USDT; porcentajes como fracción (0.0005 = 0,05%); fechas en milisegundos UTC.
 import type { Candle, SymbolFilters } from '../exchange/types.js';
-import type { RejectionCode, Side } from '../risk/position-size.js';
+import type { Side } from '../risk/position-size.js';
 
 /** Costos de ejecución (fracciones). En la corrida de costos ×2 se multiplican (`scaleCosts`) solo al simular. */
 export interface Costs {
@@ -117,29 +117,23 @@ export interface GridPosition {
   riskUsdt: number;
 }
 
-/** Posición abierta de cualquiera de las dos estrategias. */
-export type Position = DcaPosition | GridPosition;
+/** Posición abierta de cualquier estrategia: con bot de Binance (DCA, Grid) o directa (breakout). */
+export type Position = DcaPosition | GridPosition | DirectPosition;
 
 /** Resultado de simular una vela: la posición sigue abierta o se cerró. */
 export type StepResult<P extends Position> = { position: P } | { closed: ClosedPosition };
 
-/** Cómo entra una operación directa: a mercado en la apertura de la vela siguiente, o con una orden límite. */
-export type DirectEntry = { type: 'market' } | { type: 'limit'; price: number };
-
-/** Señal de una operación directa (sin bot de Binance): lado, stop, take profit y forma de entrada. Precios ya redondeados al `tickSize`. */
+/** Señal de una operación directa (sin bot de Binance): lado, orden límite de entrada, stop y take profit. Precios ya redondeados al `tickSize`. */
 export interface DirectSignal {
   symbol: string;
   side: Side;
-  entry: DirectEntry;
+  entry: { type: 'limit'; price: number };
   stopPrice: number;
   takeProfitPrice: number;
 }
 
-/** Motivo de rechazo de una operación directa: los de `risk/` más el take profit mal puesto. */
-export type DirectRejectionCode = RejectionCode | 'invalid_take_profit';
-
 /**
- * Operación directa abierta (TB-31). Tipo propio, fuera de la unión `Position`: el motor lo enchufa en TB-33.
+ * Operación directa abierta (TB-31, TB-34). Parte de la unión `Position`; en el motor la estrategia que la abrió va en `OpenPosition`.
  * Estado entre velas: se reemplaza entero en cada paso.
  */
 export interface DirectPosition {
@@ -164,14 +158,24 @@ export interface DirectPosition {
   liquidationPrice: number;
 }
 
-/** Orden límite de entrada todavía sin llenar, con la cantidad ya calculada por `risk/`. */
-export interface DirectPendingOrder {
-  signal: DirectSignal & { entry: { type: 'limit'; price: number } };
+/**
+ * Orden límite de entrada ya dimensionada: la cantidad se calcula una sola vez, al armar la señal, con el precio de la límite
+ * (la de `risk/`, la misma que ve el CEO en el mensaje); el simulador no la recalcula con el precio de llenado.
+ */
+export interface DirectOrder {
+  signal: DirectSignal;
   filters: SymbolFilters;
   quantity: number;
+  /** 1R: la pérdida planeada al stop que calculó `risk/`. */
   riskUsdt: number;
   marginUsdt: number;
   liquidationPrice: number;
+  /** La orden vence: la primera vela de 1h que abre en `validUntil` o después ya no la puede llenar (ms UTC). */
+  validUntil: number;
+}
+
+/** Orden límite de entrada puesta y todavía sin llenar. */
+export interface DirectPendingOrder extends DirectOrder {
   /** `openTime` de la vela en la que se puso la orden. */
   placedAt: number;
 }

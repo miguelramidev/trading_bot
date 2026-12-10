@@ -14,7 +14,7 @@ Esta aclaración sale en la consola y en el JSON (`whatItMeasures`).
 
 ## 1. Preparar los datos
 
-Hacen falta velas de 1h, 4h y 1d, el funding histórico y los filtros de los pares. Las de 1d también las necesita el DCA (TB-32): decide con la tendencia diaria del último día cerrado, calculada una vez por par al cargar los datos (`dailyTrends` en `SymbolData`), y sin días cerrados no hay plan. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo), el funding desde `from − 24 h` y las velas de 1d desde `from − 200 días` (`historyDays` de `src/config/trend.ts`: calentamiento del filtro de tendencia diaria, que necesita 51 días y deja el estado asentado). Con `--from 2024-12-01`:
+Hacen falta velas de 1h, 4h y 1d, el funding histórico y los filtros de los pares. Las de 1d también las necesitan el DCA (TB-32) y el breakout (TB-33/TB-34; el de 1d además decide con ellas sus señales): deciden con la tendencia diaria del último día cerrado, calculada una vez por par al cargar los datos (`dailyTrends` en `SymbolData`), y sin días cerrados no hay plan. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo), el funding desde `from − 24 h` y las velas de 1d desde `from − 200 días` (`historyDays` de `src/config/trend.ts`: calentamiento del filtro de tendencia diaria, que necesita 51 días y deja el estado asentado). Con `--from 2024-12-01`:
 
 ```bash
 pnpm candles:sync --from 2024-06-14
@@ -38,7 +38,7 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 
 | Opción | Qué hace | Por defecto |
 | --- | --- | --- |
-| `--strategy` | `grid`, `dca` o `all` (`all` corre solo las estrategias habilitadas: hoy solo DCA) | obligatoria |
+| `--strategy` | `grid`, `dca`, `breakout` o `all` (`all` corre las estrategias habilitadas: DCA y breakout) | obligatoria |
 | `--symbol` | Un par en USDT (`SOLUSDT`) o `all` (los pares de `src/config/market.ts`). Todos los pares comparten una cuenta | obligatoria |
 | `--from` | Primer día (`AAAA-MM-DD`, UTC) | obligatoria |
 | `--to` | Último día, inclusive. Nunca pasa de la última vela de 4h cerrada | obligatoria |
@@ -49,9 +49,10 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 | `--daily-filter` | `on` u `off`: el filtro de tendencia diaria del DCA. Solo con `--mode single` y con el DCA | `on` (`dca.dailyTrendFilter`) |
 | `--grid-range` | Rango del Grid en velas de 4h (30 a 50). Solo con `--mode single` | `grid.rangeCandles` (40) |
 | `--capital` | `fixed` o `ladder`. Solo con `--mode single` | `fixed` |
+| `--breakout-timeframe` | `4h` o `1d`: la temporalidad de la señal del breakout. Vale en `study` y en `single`, porque elige la variante (no es un parámetro a optimizar). Da error si el breakout no está entre las estrategias. Correr 4h y 1d sobre el mismo período cuenta 2 variantes | `breakout.timeframe` (`4h`) |
 | `--help`, `-h` | Muestra el uso y termina | |
 
-**Grid en pausa (TB-28).** El Futures Grid neutral está pausado por configuración (`enabled: false` en `src/config/grid.ts`; ver `docs/strategy.md`, sección 2). `--strategy all` corre solo DCA. `--strategy grid` sigue disponible para estudiarlo: el motor habilita el Grid cuando se lo pide. `--grid-range` da error si el Grid no está entre las estrategias. Se reabre solo con evidencia neta de costos.
+**Grid en pausa (TB-28).** El Futures Grid neutral está pausado por configuración (`enabled: false` en `src/config/grid.ts`; ver `docs/strategy.md`, sección 2). `--strategy all` corre DCA y breakout. `--strategy grid` sigue disponible para estudiarlo: el motor habilita el Grid cuando se lo pide. `--grid-range` da error si el Grid no está entre las estrategias. Se reabre solo con evidencia neta de costos.
 
 - **Modo estudio** (el normal): el estudio completo de la sección 3. Con `--dca-tp`, `--dca-orders`, `--dca-min-stop`, `--daily-filter`, `--grid-range` o `--capital` da error.
 - **Modo suelto** (`--mode single`): una sola corrida sobre `[from, to]` con la configuración, o con los valores que pases. Sirve para depurar o mirar un caso:
@@ -83,7 +84,7 @@ Códigos de salida: **0** si terminó (aunque una estrategia no se apruebe); **1
    - DCA, `takeProfitPct`: 1%, 1,5%, 2% y 3% (`dcaTakeProfitCandidates`).
    - Grid, `rangeCandles`: 30, 40 y 50 (`gridRangeCandidates`).
 3. **Elección por meseta.** El puntaje de cada valor es el promedio de la expectativa por operación (USDT) del valor y de sus vecinos en la lista. Se elige el mayor puntaje entre los valores con **30 operaciones o más**. Si empatan, gana el valor por defecto de la config. Si ningún valor llega a 30, no se elige por meseta: queda el valor por defecto y se marca `lowSample`.
-4. **Validación**, una sola vez y con los valores elegidos, con costos normales y con **costos ×2** (comisiones y deslizamiento multiplicados por `stressCostMultiplier`; los planes se arman con los costos normales, así que son las mismas señales con una ejecución más cara). Si hay más de una estrategia habilitada (con el Grid en pausa, `--strategy all` corre solo DCA y no hay corrida combinada), se suma una corrida **combinada** (las estrategias comparten la cuenta).
+4. **Validación**, una sola vez y con los valores elegidos, con costos normales y con **costos ×2** (comisiones y deslizamiento multiplicados por `stressCostMultiplier`; los planes se arman con los costos normales, así que son las mismas señales con una ejecución más cara). Si hay más de una estrategia habilitada (con el Grid en pausa, `--strategy all` corre DCA y breakout, y se suma la corrida combinada de los dos), se suma una corrida **combinada** (las estrategias comparten la cuenta).
 5. **Corrida fija, sin pausa.** Las corridas del estudio usan $50 constantes: `stage_drawdown` no se puede disparar. El informe dice en qué fecha se habría pausado el bot (`stageDrawdownWouldPauseAt` en el JSON; "Caída de la etapa" en la consola).
 6. **Escalera**, sobre **todo el período** y con los valores elegidos. Es informativa: no decide la aprobación. El plan de cada señal se arma con el capital realizado actual. Etapa 1: $50 hasta llegar a $75. Etapa 2: el capital realizado al cruzar la meta (sin depósito), hasta $100. La pausa por `stage_drawdown` salta con una caída del 30% desde el inicio de la etapa (en la etapa 1, a $35). Termina con `goal_reached` (llegó a $100), `paused` (`risk/` devolvió `stage_drawdown`: no se toman más señales y la corrida termina cuando cierra lo abierto) o `end_of_data`.
 7. **Veredicto**, por estrategia: **APROBADA** si cumple las tres condiciones; si no, `NO (...)` con la que falla:
@@ -113,25 +114,29 @@ Todo lo decidido al cierre de una vela de 1h se ejecuta en la **apertura de la s
 
 Motivos de salida: DCA: `take_profit`, `stop`, `liquidation`, `close_signal`, `end_of_data`. Grid: `stop_bottom`, `stop_top`, `out_of_range`, `adx_trend`, `end_of_data`.
 
-Los huecos de velas: si la ventana de una evaluación cruza un hueco de 1h o de 4h, no se evalúa y queda como `skipped_gap` (no cuenta como señal).
+Los huecos de velas: si la ventana de una evaluación cruza un hueco de 1h, de 4h o de 1d (este último, del breakout), no se evalúa y queda como `skipped_gap` (no cuenta como señal).
 
 ### Operación directa (sin bot)
 
-- **Entrada a mercado:** se llena en la apertura de la vela siguiente a la decisión, con deslizamiento en contra (el largo compra más caro, el corto vende más barato) y comisión taker. La cantidad sale de `calculatePositionSize` con ese precio (riesgo 2%, filtros del par, apalancamiento máximo 5x). Si `risk/` rechaza, o el take profit está del lado equivocado, no se abre nada.
-- **Entrada con orden límite:** se evalúa en la misma vela en que se pone y en las siguientes. Se llena solo si el precio la atraviesa (`low < precio` en un largo, `high > precio` en un corto; tocarla no alcanza), al precio de la límite y con comisión maker. Si no se llena, queda pendiente y no abre nada; hasta cuándo esperarla lo decide quien la usa. Si la vela abre ya más allá de la límite (compra límite por encima de la apertura, venta por debajo, o gap a través), se ejecuta en el acto: se llena a la apertura como taker, con deslizamiento y sin pasar de la límite. La cantidad queda dimensionada con el precio de llenado de la vela en que se puso la orden.
+- **Entrada con orden límite (la única):** se evalúa en la misma vela en que se pone y en las siguientes. Se llena solo si el precio la atraviesa (`low < precio` en un largo, `high > precio` en un corto; tocarla no alcanza), al precio de la límite y con comisión maker. Si no se llena, queda pendiente y no abre nada hasta que vence en `validUntil` (ver "Vencimiento"). Si la vela abre ya más allá de la límite (compra límite por encima de la apertura, venta por debajo, o gap a través), se ejecuta en el acto: se llena a la apertura como taker, con deslizamiento y sin pasar de la límite. La cantidad es la fija del plan (`plan.quantity`, ver "Cantidad fija en la señal"). Si `risk/` rechaza, no se abre nada; que el take profit quede del lado correcto lo garantiza `planBreakout`, no `openDirect`.
+- **Funding:** histórico real mientras la posición está abierta (con tasa positiva el largo paga y el corto cobra). La directa no cobra la fila de la hora del llenado: se compara la hora de la fila, redondeada a la hora, con la de la apertura de la posición, y si coinciden esa fila no se cobra (la posición abre dentro de esa hora, no estaba abierta en la liquidación). Las filas siguientes sí.
 - **Vela del llenado:** el stop de esa vela cuenta (pesimista) y el TP no se evalúa.
 - **Stop:** sale a mercado, con comisión taker y deslizamiento. Si la vela abre más allá del stop (gap), sale en la apertura con deslizamiento. Si stop y TP se tocan en la misma vela, gana el stop.
-- **Take profit:** es una orden límite real, así que lleva comisión maker y se llena solo si el precio lo atraviesa. Es distinto del DCA, que supone taker en el TP. Si la vela abre más allá del TP (gap a favor), se llena al precio del TP, sin mejora. Por las comisiones maker, una entrada límite que toca el stop da R ≈ −0,986 y no −1 exacto.
+- **Take profit:** es una orden límite real, así que lleva comisión maker y se llena solo si el precio lo atraviesa. Es distinto del DCA, que supone taker en el TP. Si la vela abre más allá del TP (gap a favor), se llena al precio del TP, sin mejora. Por las comisiones maker, una entrada límite que toca el stop da R ≈ −1,008 y no −1 exacto: entra con comisión maker, pero el stop sale taker y con deslizamiento, y esa diferencia supera lo que `risk/` descuenta en 1R.
 - **Liquidación:** igual que el DCA. Si la salida (stop, gap o cierre forzado) llega a la liquidación estimada por `risk/`, la pérdida bruta se corta en el margen y el motivo pasa a `liquidation`. El neto es bruto − comisiones + funding. El TP nunca es liquidación.
-- **Funding:** histórico real mientras la posición está abierta (con tasa positiva el largo paga y el corto cobra).
-- **Resultado y R:** bruto, comisiones, funding y neto en USDT, y en R (neto ÷ riesgo planeado). 1R es la pérdida al stop que calcula `risk/` con el precio de entrada real (incluye comisiones). Cierre forzado al final de los datos: a mercado al cierre de la vela, con deslizamiento.
-- **Pendiente para cuando se conecte al motor:** si la vela abre del otro lado del stop, hoy `openDirect` rechaza la entrada (`invalid_stop`), pero una límite que ya estaba pendiente se llena y se cierra en el acto con una pérdida chica. Hay que elegir una sola regla, y la orden límite necesita un vencimiento configurable.
+- **Resultado y R:** bruto, comisiones, funding y neto en USDT, y en R (neto ÷ riesgo planeado). 1R es `plan.riskUsdt`, la pérdida al stop que calcula `risk/` con el precio de la límite (incluye comisiones). Cierre forzado al final de los datos: a mercado al cierre de la vela, con deslizamiento.
+- **Cantidad fija en la señal:** la cantidad sale de `calculatePositionSize` con el precio de la señal (la límite al cierre) y no se recalcula al llenarse. El riesgo real puede diferir un poco del 2% si la entrada se llena a otro precio.
+- **Cancelación por el stop:** si una vela abre en el stop o más allá con la orden todavía sin llenar, la orden se cancela y no abre nada (`gap_through_stop`). Vale al ponerla y en cada vela pendiente.
+- **Vencimiento:** la orden pendiente vence en la primera vela con `openTime >= validUntil`, antes de mirar el precio. Además, una orden pendiente cuyo `validUntil` es menor o igual que el cierre T vence **antes de decidir en T** y libera el lugar del par: así una ruptura en ese cierre se evalúa. Las que quedan pendientes al final del período cuentan como vencidas.
+- **Hueco:** una orden que no se pudo poner por un hueco de velas (falta la vela siguiente a la decisión) se descarta y suma a `entriesDropped`.
+- **Cuándo decide:** el breakout se evalúa solo al cierre de 4h o de 1d (según `--breakout-timeframe`), con `riskState.now` igual al cierre exacto del intervalo. Una orden pendiente ocupa el lugar del par.
+- **Contadores:** `dataNotes.breakoutOrders` = `{ placed, filled, expired, cancelledGap }`.
 
 ## 5. Cómo leer el resultado
 
 ### Tabla de consola
 
-Secciones, en orden: "Qué mide y qué no"; Optimización (cada valor con n, % de aciertos, expectativa, meseta y el elegido); Validación; "Caída de la etapa (corrida fija)"; Señales; Escalera (etapas, fechas y motivo de fin); y al final la ruta del JSON.
+Secciones, en orden: "Qué mide y qué no"; Optimización (cada valor con n, % de aciertos, expectativa, meseta y el elegido); Validación; "Caída de la etapa (corrida fija)"; "Significancia"; "Breakout: todo el período (corrida continua)" (solo con breakout); Señales; Escalera (etapas, fechas y motivo de fin); y al final la ruta del JSON.
 
 Columnas de la validación:
 
@@ -153,18 +158,20 @@ La sección de señales cuenta cada evaluación con setup: emitidas, tomadas, hu
 
 ### JSON
 
+**Breakout (TB-34).** El informe suma las secciones del breakout: una fila con la temporalidad en lugar de la optimización (no hay candidatos: una sola corrida), la validación con costos normales y ×2, la aprobación y la línea "Órdenes del breakout: puestas, llenas, vencidas, canceladas por el stop". Todo el período es una **corrida continua** del breakout sobre `[from, to)` (capital fijo, costos normales y ×2), sin cortar en el 70/30: no hay parámetros elegidos en la optimización, así que es legítimo. El t que decide (`significance.breakout.fullPeriod`) y el drawdown salen de esa corrida; el drawdown es el del patrimonio valuado al mercado al cierre de cada vela de 1h, la misma definición que `--mode single` y que la referencia del DCA. Se publica en el JSON como `breakoutFullPeriod`, con `base` y `costsX2` (cada uno con n, % de aciertos, expectativa en USDT y en R, y drawdown máximo), `orders` y `trades` (de la corrida con costos normales, para auditar el t) y `drawdownRule`; en la consola es la sección "Breakout: todo el período (corrida continua)". Esa corrida es interna del estudio y no suma variantes. `optimization.breakout` (un arreglo de un solo elemento, no un objeto) trae sus `orders`, sus `trades` y su versión con costos ×2. La aprobación de la sección 6 sigue pidiendo drawdown menor al máximo en cada tramo por separado. Si la corrida incluye el breakout, las "Variantes probadas" muestran también `breakout`. Con `--strategy all` se suma la corrida combinada de DCA y breakout (comparten la única posición). Motivos de salida del breakout: `take_profit`, `stop`, `liquidation`, `end_of_data`.
+
 Se guarda en `data/backtest/<AAAAMMDD-HHmmss>-<strategy>-<symbol>.json` (hora UTC de la corrida, `symbol` en minúsculas; la carpeta se crea sola) en una sola línea. Campos principales (`schemaVersion: 1`):
 
 | Campo | Qué tiene |
 | --- | --- |
 | `createdAt`, `command` | Cuándo se corrió y los argumentos |
 | `whatItMeasures` | La aclaración de "Qué mide y qué no" |
-| `assumptions` | `filters` por par (con `fetchedAt`), `costs`, `configs` (`grid`, `dca`, `risk`, `regime`, `backtest`) y `fillRules` |
+| `assumptions` | `filters` por par (con `fetchedAt`), `costs`, `configs` (`grid`, `dca`, `breakout`, `risk`, `regime`, `backtest`) y `fillRules` |
 | `data.<par>` | `historyFrom`, cantidad de velas (`candles1h`, `candles4h`, `candles1d`), `candleGaps` (`1h`, `4h` y `1d`: un hueco diario deja la tendencia en `ninguna`), `fundingRows`, `fundingGaps` y `fundingMarkFallbacks` |
 | `split`, `optimization`, `validation`, `ladder`, `approval` | Solo en modo estudio. `optimization.chosen` lleva los valores elegidos y `lowSample`; `validation.<estrategia>` lleva `base` y `costsX2`; `approval.<estrategia>` lleva cada condición, `trades` y `pass` |
 | `run` | Solo en modo suelto: la corrida |
 
-Cada corrida (`RunReport`) trae: `params`, `capitalMode`, `period`, `endReason`, `finalCapital`, `metrics` (`all`, `byStrategy`, `bySymbol`, `byStrategySymbol`), `signals`, `planStats` (histogramas de grillas y de órdenes DCA, y cuántos con el mínimo), `dcaDetail` y `gridDetail` (operaciones por motivo de salida; en el DCA, histograma de órdenes llenas y cuántas tocaron el stop con todas llenas; `lossOverPlanned`: operaciones que perdieron más que el 1R del plan), `stageDrawdownWouldPauseAt`, `entriesDropped`, `stages` (solo la escalera), `trades` y `equityDaily` (un punto por día). Cada operación guarda su resumen, no cada llenado del Grid.
+Cada corrida (`RunReport`) trae: `params`, `capitalMode`, `period`, `endReason`, `finalCapital`, `metrics` (`all`, `byStrategy`, `bySymbol`, `byStrategySymbol`), `signals`, `planStats` (histogramas de grillas y de órdenes DCA, y cuántos con el mínimo), `dcaDetail`, `gridDetail` y `breakoutDetail` (operaciones por motivo de salida; en el DCA, histograma de órdenes llenas y cuántas tocaron el stop con todas llenas; `lossOverPlanned`: operaciones que perdieron más que el 1R del plan), `stageDrawdownWouldPauseAt`, `entriesDropped`, `stages` (solo la escalera), `trades` y `equityDaily` (un punto por día). Cada operación guarda su resumen, no cada llenado del Grid.
 
 Huecos: `candleGaps` y `fundingGaps` dicen dónde faltan datos. En un hueco de funding no se cobra nada, que es lo optimista: si hay muchos, desconfiá del resultado.
 
@@ -192,7 +199,7 @@ Para no sobreajustar sobre el mismo tramo (investigación en `docs/research/TB-2
 
 El t supone operaciones independientes; con pares correlacionados la muestra efectiva es menor, así que un t justo por encima del umbral es optimista.
 
-En la consola, la sección "Significancia" muestra las variantes, la regla y una fila por estrategia (`n`, `Media R`, `t`, `Conclusión`, `Operaciones necesarias`). En el JSON: `variants` (conteo y parámetros del protocolo) y `significance` (en modo estudio por `dca`, `grid` y `combined`, sobre la validación; en modo suelto, sobre la corrida).
+En la consola, la sección "Significancia" muestra las variantes, la regla y una fila por estrategia (`n`, `Media R`, `t`, `Conclusión`, `Operaciones necesarias`). En el JSON: `variants` (conteo y parámetros del protocolo) y `significance` (en modo estudio por `dca`, `grid`, `breakout` y `combined`, sobre la validación; `breakout` suma además `fullPeriod`, sobre la corrida continua de todo el período; en modo suelto, sobre la corrida).
 
 ### Límites del registro de variantes
 
