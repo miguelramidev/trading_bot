@@ -20,7 +20,7 @@ Bot de **señales** de trading para futuros USDⓈ-M de Binance. Analiza el merc
 
 - Node.js ≥ 22.12 (lo pide el SDK de Binance), TypeScript en modo estricto, pnpm.
 - Binance: SDK oficial `@binance/derivatives-trading-usds-futures`, envuelto en `src/exchange/` detrás de una interfaz `ExchangeAdapter`. El resto del código nunca importa el SDK directo.
-- Postgres 16 en Neon (plan Free, São Paulo; ramas `main` y `dev`), con Drizzle (esquema y migraciones en `src/db/`). Docker Compose solo para trabajar sin internet.
+- PostgreSQL 18 en Neon (plan Free, São Paulo; ramas `main` y `dev`), con Drizzle (esquema y migraciones en `src/db/`). Docker Compose solo para trabajar sin internet.
 - Telegram con grammY. Validación de configuración y `.env` con Zod. Logs con Pino (JSON).
 - Tests con Vitest. Indicadores propios (EMA, ATR, ADX, RSI, Bollinger), con tests contra valores conocidos.
 - Se desarrolla en Windows (WSL2) y macOS; se despliega en un VPS Linux con Docker.
@@ -57,12 +57,12 @@ Se crean en TB-20, salvo los que dicen otro ticket. Cada comando se corre por se
 - Suite completa: `pnpm test` (es `vitest run --reporter=dot`, sin watch)
 - Typecheck: `pnpm typecheck` (es `tsc --noEmit --incremental`)
 - Lint de archivos: `pnpm eslint <archivos>`; de todo: `pnpm lint`
-- Arrancar el bot: `pnpm dev` (lee `.env`; se conecta a Binance, carga las velas y loguea `market_ready` y `candle_closed`; Ctrl+C lo cierra; el modo papel llega más adelante)
+- Arrancar el bot: `pnpm dev` (es el modo papel, TB-35; lee `.env`; se conecta a Binance y sigue velas de 1h, 4h y 1d; loguea `market_ready` y `candle_closed`, y al cierre de cada vela de 1h recalcula la corrida con el mismo motor del backtest y loguea `paper_signal`, `paper_outcome`, `paper_close_alert` y `paper_replay`; por ahora en memoria, sin base ni Telegram; Ctrl+C lo cierra; `--new-run` llega con TB-38)
 - Descargar histórico: `pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>] [--interval <15m|1h|4h|1d>]` (escribe en la caché SQLite local `data/candles/candles.db`, ignorada por git, no en la base; guía en `docs/candles.md`)
 - Descargar funding y filtros de los pares: `pnpm funding:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]` (misma caché; el backtest los necesita)
 - Backtest (TB-16): `pnpm backtest --strategy <grid|dca|breakout|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD> [--mode study|single] [--dca-tp <fracción>] [--dca-orders <n|min-max>] [--dca-min-stop <fracción>] [--daily-filter on|off] [--grid-range <30-50>] [--capital fixed|ladder] [--breakout-timeframe 4h|1d]` (`all` corre las estrategias habilitadas, hoy solo DCA: el Grid está en pausa y el breakout archivado; lee solo la caché local, sin red; antes hacen falta `candles:sync --from <desde − 170 días>`, `candles:sync --interval 1d --from <desde − 200 días>` y `funding:sync --from <desde − 1 día>`; escribe el JSON y el registro de variantes `variants.jsonl` en `data/backtest/`, ignorada por git; `--dca-tp`, `--dca-orders` (n exacto o rango `min-max`), `--dca-min-stop`, `--daily-filter`, `--grid-range` y `--capital` solo con `--mode single` (`--breakout-timeframe` vale en los dos modos y da error sin breakout); el DCA decide con la tendencia diaria, así que necesita las velas de 1d; guía en `docs/backtest.md`)
 
-Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan PGlite (`tests/helpers/db.ts`). PGlite trae Postgres 19 y Neon usa 16: toda migración se prueba en la rama `dev` de Neon antes de `main`.
+Los tests no usan red ni la base de desarrollo: Binance se reemplaza con fixtures de velas en `tests/fixtures/`, y los de base de datos usan PGlite (`tests/helpers/db.ts`). PGlite trae Postgres 19 y Neon usa 18: toda migración se prueba en la rama `dev` de Neon antes de `main`.
 
 La base guarda solo señales con su contexto de mercado, operaciones y bots abiertos, y el estado de riesgo diario; las velas no. En la conexión, el bot exige `sslmode=verify-full` fuera de local (`require` no se acepta); `channel_binding`: postgres.js lo soporta, no hace falta quitarlo (sin probar contra Neon).
 

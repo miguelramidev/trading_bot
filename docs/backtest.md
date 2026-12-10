@@ -134,6 +134,19 @@ Los huecos de velas: si la ventana de una evaluación cruza un hueco de 1h, de 4
 - **Cuándo decide:** el breakout se evalúa solo al cierre de 4h o de 1d (según `--breakout-timeframe`), con `riskState.now` igual al cierre exacto del intervalo. Una orden pendiente ocupa el lugar del par.
 - **Contadores:** `dataNotes.breakoutOrders` = `{ placed, filled, expired, cancelledGap }`.
 
+### Opciones `live` del motor (modo papel, TB-35)
+
+El modo papel no tiene un simulador aparte: en cada cierre de 1h recalcula la corrida con el mismo `runBacktest` sobre las velas en vivo (`src/tracking/replay.ts`). Para eso el motor acepta `RunSpec.live`, apagado por defecto: sin él, el resultado y el JSON del backtest son exactamente los de siempre y `pnpm backtest` no lo usa.
+
+| Opción de `RunSpec.live` | Qué cambia |
+| --- | --- |
+| `recordAdvice` | Guarda cada evaluación de `advise` que no fue "sin setup" (aprobada, rechazada por la estrategia o por `risk/`) y cada hueco saltado, con su plan o motivo, el régimen, la tendencia diaria y el precio de decisión (cierre de la vela de 1h en T). Salen en `RunResult.live.advice` |
+| `keepOpenAtEnd` | No cierra lo abierto al final del período con `end_of_data`: lo devuelve en `RunResult.live` (`open` con su marca a mercado, `scheduledEntries` y `scheduledCloses` que se ejecutan en la apertura siguiente, `droppedEntries`, `todayResults` y `realizedCapital`) |
+
+Con `live`, `BacktestTrade.entryPrice` trae el llenado simulado de la base (DCA) o de la entrada (directa). Una señal aprobada se une con su operación por `(par, estrategia, decidedAt = T)`: `BacktestTrade.decidedAt` es el cierre T en que se decidió (la operación abre en la apertura siguiente, así que `openedAt` es otro instante).
+
+Los datos en vivo se arman con la misma fórmula de historia que la caché (`historyRange` en `src/backtest/assemble.ts`, que no importa SQLite): por eso un backtest del mismo período con la caché tiene que dar las mismas operaciones que el papel. El bot en vivo sigue 1h, 4h y 1d.
+
 ## 5. Cómo leer el resultado
 
 ### Tabla de consola

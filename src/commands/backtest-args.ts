@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { defaultBreakoutConfig, parseBreakoutConfig, type BreakoutConfig } from '../config/breakout.js';
 import { parseDcaConfig } from '../config/dca.js';
 import { defaultGridConfig, parseGridConfig } from '../config/grid.js';
+import { enabledStrategies } from '../config/strategies.js';
 import { INTERVAL_MS } from '../exchange/types.js';
 
 /** Argumento inválido o faltante; el mensaje está pensado para mostrarse tal cual al usuario. */
@@ -70,12 +71,7 @@ function required(value: string | undefined, flag: string): string {
 /** `all` deja afuera el Grid pausado (TB-28) y el breakout archivado (TB-34); pedirlos por nombre sigue valiendo. */
 function parseStrategies(text: string, gridEnabled: boolean, breakoutEnabled: boolean): BacktestRequest['strategies'] {
   if (text === 'grid' || text === 'dca' || text === 'breakout') return [text];
-  if (text === 'all') {
-    const enabled: BacktestRequest['strategies'] = ['dca'];
-    if (gridEnabled) enabled.unshift('grid');
-    if (breakoutEnabled) enabled.push('breakout');
-    return enabled;
-  }
+  if (text === 'all') return enabledStrategies(gridEnabled, breakoutEnabled);
   throw new BacktestArgsError(`--strategy debe ser grid, dca, breakout o all; recibí "${text}".\n${BACKTEST_USAGE}`);
 }
 

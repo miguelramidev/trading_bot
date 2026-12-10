@@ -13,6 +13,7 @@ import type { RiskConfig } from '../config/risk.js';
 import { INTERVAL_MS, type Candle, type FundingRateRow } from '../exchange/types.js';
 import { at } from '../indicators/guards.js';
 import type { ClosedTrade, EquityPoint, MetricsStrategy, SignalEvent } from '../metrics/index.js';
+import type { ClosedResult } from '../risk/rules.js';
 import { lastClosedDailyIndex } from '../regime/daily-trend.js';
 import type { RegimeReading } from '../regime/detector.js';
 import { advise, type Advice, type BreakoutSignalPlan, type SignalPlan } from '../signals/index.js';
@@ -47,6 +48,7 @@ import type {
 
 const H1 = INTERVAL_MS['1h'];
 const H4 = INTERVAL_MS['4h'];
+const MS_PER_DAY = INTERVAL_MS['1d'];
 
 /** Estrategias con bot de Binance: las que evalúa `evaluate` con el régimen de 4h. */
 type BotStrategy = Exclude<MetricsStrategy, 'breakout'>;
@@ -72,6 +74,83 @@ export interface RunSpec {
   account: Pick<BacktestConfig, 'fixedCapital' | 'ladderStages'>;
   /** Tamaño de las ventanas que ve `advise`. Por defecto `market.historyCandles`, como en vivo. */
   historyCandles?: number;
+  /** Para el modo papel (TB-35): apagado por defecto; sin esto el resultado es el de siempre. */
+  live?: LiveOptions;
+}
+
+/** Opciones del motor para recalcular una corrida en vivo (`tracking/replay.ts`). Cada una está apagada si falta. */
+export interface LiveOptions {
+  /** Guarda cada evaluación que no fue `none` (y cada hueco saltado) con su plan o motivo, en `RunResult.live.advice`. */
+  recordAdvice?: boolean;
+  /** No cierra lo abierto al terminar el período (`end_of_data`): lo devuelve en `RunResult.live`. */
+  keepOpenAtEnd?: boolean;
+}
+
+/** Lo que `advise` devolvió y se guarda en vivo: todo menos `none` (sin setup), más el hueco de velas saltado. */
+export type RecordedAdvice = Exclude<Advice<SignalPlan>, { kind: 'none' }> | { kind: 'skipped_gap' };
+
+/** Una evaluación con setup en el cierre `t`, con el contexto de mercado en que se decidió. */
+export interface LiveAdvice {
+  /** Cierre de la vela de 1h (ms UTC): el `decided_at` de la señal. */
+  t: number;
+  symbol: string;
+  strategy: MetricsStrategy;
+  advice: RecordedAdvice;
+  /** Régimen confirmado de 4h en `t`; `null` si el par aún no tiene lectura. */
+  regime: RegimeReading['confirmed'] | null;
+  dailyTrend: DailyTrendReading;
+  /** Cierre de la vela de 1h en `t`. */
+  decisionPrice: number;
+}
+
+/** Posición abierta al final del período (solo con `keepOpenAtEnd`). */
+export interface LiveOpen {
+  symbol: string;
+  strategy: MetricsStrategy;
+  position: Position;
+  capitalAtOpen: number;
+  /** Precio de llenado simulado de la base (DCA) o de la entrada (directa); `null` en el Grid. */
+  entryPrice: number | null;
+  /** Cierre T en que se decidió la señal que abrió la posición. */
+  decidedAt: number;
+  /** Cierre de la última vela de 1h procesada del par. */
+  lastClose: number;
+  /** Resultado neto no realizado a `lastClose` (sin la comisión de cierre). */
+  unrealizedUsdt: number;
+}
+
+/** Cierre decidido en `decidedAt` que se ejecuta en la apertura siguiente. */
+export interface LiveClose {
+  symbol: string;
+  reason: ExitReason;
+  decidedAt: number;
+}
+
+/** Señal aprobada en `decidedAt` cuya entrada se ejecuta en la apertura siguiente. */
+export interface LiveEntry {
+  symbol: string;
+  plan: SignalPlan;
+  capital: number;
+  decidedAt: number;
+}
+
+/** Entrada aprobada que no se pudo abrir (base en cantidad 0, vela faltante o fin del período). */
+export interface DroppedEntry {
+  symbol: string;
+  strategy: MetricsStrategy;
+  decidedAt: number;
+}
+
+/** Estado al final del período para el modo papel; presente solo si `RunSpec.live` está. */
+export interface LiveState {
+  advice: LiveAdvice[];
+  open: LiveOpen[];
+  scheduledEntries: LiveEntry[];
+  scheduledCloses: LiveClose[];
+  droppedEntries: DroppedEntry[];
+  /** Resultados de las operaciones cerradas en el día UTC del último cierre (para las pérdidas seguidas del día). */
+  todayResults: readonly ClosedResult[];
+  realizedCapital: number;
 }
 
 /** Operación cerrada del backtest: lo que pide `metrics/` más el detalle de órdenes para el informe. */
@@ -84,6 +163,10 @@ export interface BacktestTrade extends ClosedTrade {
   totalOrders: number;
   /** Grid: ciclos. DCA: 0. */
   cycles: number;
+  /** Solo con `RunSpec.live`: precio de llenado simulado de la base (DCA) o de la entrada (directa). Falta en el Grid. */
+  entryPrice?: number;
+  /** Solo con `RunSpec.live`: cierre T en que se decidió la señal (la clave de la señal); `openedAt` puede ser una vela posterior si faltó la de T. */
+  decidedAt?: number;
 }
 
 /** Órdenes límite del breakout: cada una puesta termina llena, vencida o cancelada (las que quedan pendientes al final cuentan como vencidas). */
@@ -135,6 +218,8 @@ export interface RunResult {
     /** Solo si la corrida incluye el breakout. */
     breakoutOrders?: BreakoutOrderCounts;
   };
+  /** Solo con `RunSpec.live`. */
+  live?: LiveState;
 }
 
 interface OpenPosition {
@@ -142,12 +227,17 @@ interface OpenPosition {
   /** Estrategia que abrió la posición (la del `BacktestTrade`); la de una posición directa es siempre el breakout. */
   strategy: MetricsStrategy;
   capitalAtOpen: number;
+  /** Llenado simulado de la base (DCA) o de la entrada (directa); `null` en el Grid. */
+  entryPrice: number | null;
+  /** Cierre T en que se decidió la señal. */
+  decidedAt: number;
 }
 
 /** Orden límite del breakout puesta y sin llenar: ocupa el único lugar del par igual que una posición. */
 interface PendingEntry {
   order: DirectPendingOrder;
   capital: number;
+  decidedAt: number;
 }
 
 /** Estado por par que avanza con el tiempo (punteros sobre sus arreglos; nunca se mira más allá de T). */
@@ -174,8 +264,8 @@ interface RunState {
   account: Account;
   open: Map<string, OpenPosition>;
   /** Cierres decididos en T para la apertura siguiente, por par. */
-  closes: Map<string, ExitReason>;
-  entries: { symbol: string; plan: SignalPlan; capital: number }[];
+  closes: Map<string, { reason: ExitReason; decidedAt: number }>;
+  entries: LiveEntry[];
   /** Órdenes límite puestas y sin llenar, por par. */
   pending: Map<string, PendingEntry>;
   trades: BacktestTrade[];
@@ -184,6 +274,8 @@ interface RunState {
   equity: EquityPoint[];
   planStats: PlanStats;
   entriesDropped: number;
+  droppedEntries: DroppedEntry[];
+  advice: LiveAdvice[];
   breakoutOrders: BreakoutOrderCounts;
 }
 
@@ -234,13 +326,15 @@ function markToMarket(position: Position, price: number): number {
 // --- Registro de lo que pasa ---
 
 /** Pasa una posición cerrada a `BacktestTrade`, con la estrategia que la abrió. El R de una directa no se guarda: las métricas lo calculan con `riskUsdt`. */
-function toTrade(closed: AnyClosedPosition, open: OpenPosition): BacktestTrade {
+function toTrade(closed: AnyClosedPosition, open: OpenPosition, withEntryPrice: boolean): BacktestTrade {
   const trade: BacktestTrade & { rMultiple?: number } = {
     ...closed,
     strategy: open.strategy,
     id: `${closed.symbol}-${open.strategy}-${closed.openedAt}`,
     capitalAtOpen: open.capitalAtOpen,
     taken: true,
+    ...(withEntryPrice && open.entryPrice !== null ? { entryPrice: open.entryPrice } : {}),
+    ...(withEntryPrice ? { decidedAt: open.decidedAt } : {}),
   };
   delete trade.rMultiple;
   return trade;
@@ -248,8 +342,8 @@ function toTrade(closed: AnyClosedPosition, open: OpenPosition): BacktestTrade {
 
 /** Registra una posición cerrada: la pasa a `BacktestTrade`, actualiza la cuenta y libera el par. */
 function recordClosed(ctx: Ctx, closed: AnyClosedPosition, open: OpenPosition): void {
-  const { state, rules } = ctx;
-  state.trades.push(toTrade(closed, open));
+  const { state, rules, spec } = ctx;
+  state.trades.push(toTrade(closed, open, spec.live !== undefined));
   state.open.delete(closed.symbol);
   state.account = recordClosedTrade(state.account, closed, rules);
 }
@@ -266,16 +360,40 @@ function countPlan(ctx: Ctx, plan: GridPlan | DcaPlan): void {
   if (plan.dcaOrderCount === ctx.spec.configs.dca.minDcaOrders) planStats.dcaAtMin += 1;
 }
 
+/** Con `live.recordAdvice`, guarda la evaluación con el contexto de mercado en T (el plan y el motivo que el resto del motor descarta). */
+function recordAdvice(ctx: Ctx, cursor: Cursor, advice: RecordedAdvice, strategy: MetricsStrategy, T: number): void {
+  if (ctx.spec.live?.recordAdvice !== true) return;
+  const candle = cursor.current; // runDecisions solo evalúa pares con la vela de T
+  if (candle === undefined) return;
+  ctx.state.advice.push({
+    t: T,
+    symbol: cursor.data.symbol,
+    strategy,
+    advice,
+    regime: latestRegime(cursor, T)?.reading.confirmed ?? null,
+    dailyTrend: dailyTrendAtInstant(cursor.data, T),
+    decisionPrice: candle.close,
+  });
+}
+
+/** Registra un hueco de velas saltado: cuenta como evaluación (no como señal). */
+function skipGap(ctx: Ctx, cursor: Cursor, strategy: MetricsStrategy, T: number): void {
+  ctx.state.signals.push({ t: T, strategy, symbol: cursor.data.symbol, outcome: 'skipped_gap' });
+  recordAdvice(ctx, cursor, { kind: 'skipped_gap' }, strategy, T);
+}
+
 /** Registra el resultado de `advise` y, si es una señal aprobada, deja la entrada programada para la apertura siguiente. */
-function handleAdvice(ctx: Ctx, advice: Advice<SignalPlan>, symbol: string, strategy: MetricsStrategy, T: number): void {
+function handleAdvice(ctx: Ctx, cursor: Cursor, advice: Advice<SignalPlan>, strategy: MetricsStrategy, T: number): void {
   const { state } = ctx;
+  const symbol = cursor.data.symbol;
   if (advice.kind === 'none') {
     if (advice.code.startsWith('daily_trend_')) state.noSetups[advice.code] = (state.noSetups[advice.code] ?? 0) + 1;
     return;
   }
+  recordAdvice(ctx, cursor, advice, strategy, T);
   if (advice.kind === 'signal') {
     state.signals.push({ t: T, strategy, symbol, outcome: 'taken' });
-    state.entries.push({ symbol, plan: advice.plan, capital: signalCapital(state.account) });
+    state.entries.push({ symbol, plan: advice.plan, capital: signalCapital(state.account), decidedAt: T });
     if (advice.plan.kind !== 'breakout') countPlan(ctx, advice.plan);
     return;
   }
@@ -288,7 +406,7 @@ function handleAdvice(ctx: Ctx, advice: Advice<SignalPlan>, symbol: string, stra
 
 function runScheduledCloses(ctx: Ctx): void {
   const { state, spec } = ctx;
-  for (const [symbol, reason] of [...state.closes]) {
+  for (const [symbol, { reason }] of [...state.closes]) {
     const candle = ctx.cursors.get(symbol)?.current;
     const open = state.open.get(symbol);
     if (candle === undefined) continue;
@@ -327,12 +445,18 @@ function placeBreakoutOrder(ctx: Ctx, symbol: string, plan: BreakoutSignalPlan, 
   const result = openDirect(directOrderOf(plan, symbol, filters), candle, spec.costs);
   if (result.status === 'open') {
     state.breakoutOrders.filled += 1;
-    state.open.set(symbol, { position: result.position, strategy: 'breakout', capitalAtOpen: capital });
+    state.open.set(symbol, { position: result.position, strategy: 'breakout', capitalAtOpen: capital, entryPrice: result.position.entryPrice, decidedAt: plan.decidedAt });
   } else if (result.status === 'pending') {
-    state.pending.set(symbol, { order: result.order, capital });
+    state.pending.set(symbol, { order: result.order, capital, decidedAt: plan.decidedAt });
   } else {
     state.breakoutOrders.cancelledGap += 1;
   }
+}
+
+/** Cuenta una entrada que no se pudo abrir y la guarda para el modo papel. */
+function dropEntry(state: RunState, entry: LiveEntry): void {
+  state.entriesDropped += 1;
+  state.droppedEntries.push({ symbol: entry.symbol, strategy: entry.plan.kind, decidedAt: entry.decidedAt });
 }
 
 function runScheduledEntries(ctx: Ctx): void {
@@ -342,22 +466,24 @@ function runScheduledEntries(ctx: Ctx): void {
     const cursor = ctx.cursors.get(entry.symbol);
     const candle = cursor?.current;
     if (cursor === undefined || candle === undefined) {
-      state.entriesDropped += 1;
+      dropEntry(state, entry);
       continue;
     }
     const { plan } = entry;
     if (plan.kind === 'breakout') {
       // La orden se pone en la apertura que sigue al cierre de la señal; con un hueco de 1h esa vela no existe y no se pone.
       if (candle.openTime === plan.decidedAt) placeBreakoutOrder(ctx, entry.symbol, plan, entry.capital, candle, cursor.data.filters);
-      else state.entriesDropped += 1;
+      else dropEntry(state, entry);
       continue;
     }
     const position = openEntry(ctx, plan, candle, cursor.data.filters);
     if (position === null) {
-      state.entriesDropped += 1;
+      dropEntry(state, entry);
       continue;
     }
-    state.open.set(entry.symbol, { position, strategy: plan.kind, capitalAtOpen: entry.capital });
+    // Recién abierta, el promedio de la DCA es el llenado de la base; el Grid no tiene precio de entrada.
+    const entryPrice = position.strategy === 'dca' ? position.averagePrice : null;
+    state.open.set(entry.symbol, { position, strategy: plan.kind, capitalAtOpen: entry.capital, entryPrice, decidedAt: entry.decidedAt });
   }
 }
 
@@ -378,7 +504,7 @@ function runPendingOrders(ctx: Ctx): void {
     state.pending.delete(symbol);
     if (result.status === 'open') {
       state.breakoutOrders.filled += 1;
-      state.open.set(symbol, { position: result.position, strategy: 'breakout', capitalAtOpen: pending.capital });
+      state.open.set(symbol, { position: result.position, strategy: 'breakout', capitalAtOpen: pending.capital, entryPrice: result.position.entryPrice, decidedAt: pending.decidedAt });
     } else if (result.status === 'expired') {
       state.breakoutOrders.expired += 1;
     } else {
@@ -490,14 +616,14 @@ function scheduleCloseSignal(ctx: Ctx, cursor: Cursor, T: number): void {
   const { position } = open;
   if (position.strategy === 'direct') return; // el breakout no tiene cierre por señal: sale por stop, take profit o fin de los datos
   if (position.strategy === 'dca') {
-    if (shouldCloseDca(position.side, latest.reading, spec.configs.dca).close) state.closes.set(symbol, 'close_signal');
+    if (shouldCloseDca(position.side, latest.reading, spec.configs.dca).close) state.closes.set(symbol, { reason: 'close_signal', decidedAt: T });
     return;
   }
   const last = cursor.closed4h - 1;
   const tailFrom = Math.max(cursor.data.starts4h[last] ?? 0, last - ctx.history + 1);
   const plan = { lowerPrice: at(position.levels, 0), upperPrice: at(position.levels, position.levels.length - 1) };
   const decision = shouldCloseGrid(plan, cursor.data.candles4h.slice(tailFrom, last + 1), spec.configs.grid);
-  if (decision.close) state.closes.set(symbol, decision.code);
+  if (decision.close) state.closes.set(symbol, { reason: decision.code, decidedAt: T });
 }
 
 /** Evalúa una estrategia en un par en T: gate de régimen y huecos, ventanas cortadas en T, y `advise`. */
@@ -513,7 +639,7 @@ function evaluate(ctx: Ctx, cursor: Cursor, strategy: BotStrategy, T: number): v
   const w1 = windowStart(data.starts1h, cursor.index, ctx.history);
   const crossesGap = !latest.fresh || w4.crossesGap || (strategy === 'dca' && w1.crossesGap);
   if (crossesGap) {
-    ctx.state.signals.push({ t: T, strategy, symbol: data.symbol, outcome: 'skipped_gap' });
+    skipGap(ctx, cursor, strategy, T);
     return;
   }
   const openBots = openBotsCount(ctx.state);
@@ -532,7 +658,7 @@ function evaluate(ctx: Ctx, cursor: Cursor, strategy: BotStrategy, T: number): v
     riskState: riskStateOf(ctx.state.account, openBots, T),
     configs,
   });
-  handleAdvice(ctx, advice, data.symbol, strategy, T);
+  handleAdvice(ctx, cursor, advice, strategy, T);
 }
 
 /**
@@ -556,7 +682,7 @@ function evaluateBreakout(ctx: Ctx, cursor: Cursor, T: number): void {
   const needed = Math.max(config.channelCandles, config.atrWarmupCandles) + 1;
   const window = windowStart(starts, closed - 1, Math.min(ctx.history, needed));
   if (lastBar.openTime + frame !== T || window.crossesGap) {
-    ctx.state.signals.push({ t: T, strategy: 'breakout', symbol: data.symbol, outcome: 'skipped_gap' });
+    skipGap(ctx, cursor, 'breakout', T);
     return;
   }
   const bars = candles.slice(window.from, closed);
@@ -572,7 +698,7 @@ function evaluateBreakout(ctx: Ctx, cursor: Cursor, T: number): void {
     // El archivo del breakout (`enabled: false`, TB-34) no frena el backtest: si llegó acá es porque se pidió `--strategy breakout`.
     configs: { grid: ctx.spec.configs.grid, breakout: { ...config, enabled: true }, risk: ctx.spec.configs.risk },
   });
-  handleAdvice(ctx, advice, data.symbol, 'breakout', T);
+  handleAdvice(ctx, cursor, advice, 'breakout', T);
 }
 
 /** Posiciones, entradas programadas y órdenes pendientes: lo que `risk/` cuenta como bots abiertos. */
@@ -663,6 +789,8 @@ function newState(spec: RunSpec, rules: AccountRules): RunState {
     equity: [],
     planStats: { gridsHistogram: {}, gridsAtMin: 0, dcaOrderCountHistogram: {}, dcaAtMin: 0 },
     entriesDropped: 0,
+    droppedEntries: [],
+    advice: [],
     breakoutOrders: { placed: 0, filled: 0, expired: 0, cancelledGap: 0 },
   };
 }
@@ -689,6 +817,35 @@ function processCandle(ctx: Ctx, t: number): RunEndReason | null {
   return account.status === 'paused' && open.size === 0 && entries.length === 0 && pending.size === 0 ? 'paused' : null;
 }
 
+/** Lo que el modo papel necesita al terminar el período: lo abierto con su marca a mercado, lo programado y el estado del día. */
+function liveStateOf(ctx: Ctx, lastT: number): LiveState {
+  const { state, cursors } = ctx;
+  const open: LiveOpen[] = [];
+  for (const [symbol, entry] of state.open) {
+    const lastClose = cursors.get(symbol)?.lastCandle?.close;
+    if (lastClose === undefined) throw new Error(`Posición abierta de ${symbol} sin ninguna vela procesada.`);
+    open.push({
+      symbol,
+      strategy: entry.strategy,
+      position: entry.position,
+      capitalAtOpen: entry.capitalAtOpen,
+      entryPrice: entry.entryPrice,
+      decidedAt: entry.decidedAt,
+      lastClose,
+      unrealizedUsdt: markToMarket(entry.position, lastClose),
+    });
+  }
+  return {
+    advice: state.advice,
+    open,
+    scheduledEntries: [...state.entries],
+    scheduledCloses: [...state.closes].map(([symbol, { reason, decidedAt }]) => ({ symbol, reason, decidedAt })),
+    droppedEntries: state.droppedEntries,
+    todayResults: state.account.todayResults.filter((r) => Math.floor(Number(r.closedAt) / MS_PER_DAY) === Math.floor(lastT / MS_PER_DAY)),
+    realizedCapital: state.account.realizedCapital,
+  };
+}
+
 /**
  * Corre el backtest sobre `[period.from, period.to)` con los datos ya cargados. Recorre las velas de 1h; en cada una: cierres y aperturas
  * programados en su apertura, órdenes pendientes del breakout, funding, avance de las posiciones, patrimonio y decisiones en su cierre (que se ejecutan en la apertura
@@ -713,7 +870,7 @@ export function runBacktest(data: BacktestData, spec: RunSpec): RunResult {
       break;
     }
   }
-  closeRemaining(ctx);
+  if (spec.live?.keepOpenAtEnd !== true) closeRemaining(ctx);
 
   const { state } = ctx;
   return {
@@ -731,5 +888,6 @@ export function runBacktest(data: BacktestData, spec: RunSpec): RunResult {
       entriesDropped: state.entriesDropped,
       ...(spec.strategies.includes('breakout') ? { breakoutOrders: state.breakoutOrders } : {}),
     },
+    ...(spec.live === undefined ? {} : { live: liveStateOf(ctx, spec.period.to) }),
   };
 }

@@ -6,7 +6,7 @@ describe('parseMarketConfig', () => {
   it('con {} devuelve los valores por defecto documentados', () => {
     expect(parseMarketConfig({})).toEqual({
       symbols: ['SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'NEARUSDT', 'AAVEUSDT'],
-      intervals: ['1h', '4h'],
+      intervals: ['1h', '4h', '1d'],
       historyCandles: 1000,
       restBaseUrl: 'https://fapi.binance.com',
       wsBaseUrl: 'wss://fstream.binance.com/market/stream',
@@ -220,7 +220,7 @@ describe('parseMarketConfig: bordes por parámetro', () => {
     first.intervals.pop();
     const second = parseMarketConfig({});
     expect(second.symbols).toEqual(['SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'NEARUSDT', 'AAVEUSDT']);
-    expect(second.intervals).toEqual(['1h', '4h']);
+    expect(second.intervals).toEqual(['1h', '4h', '1d']);
     expect(defaultMarketConfig.symbols).toHaveLength(5);
   });
 });
