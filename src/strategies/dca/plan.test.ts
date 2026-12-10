@@ -1066,8 +1066,8 @@ describe('buildDcaPlan (TB-32): filtro de tendencia diaria', () => {
 describe('buildDcaPlan (TB-32): cantidad de órdenes DCA de 1 a 2', () => {
   const exactly = (n: number): DcaConfig => parseDcaConfig({ minDcaOrders: n, maxDcaOrders: n });
 
-  it('los valores por defecto son mínimo 1 (el mínimo de Binance, confirmado en la app) y máximo 2', () => {
-    expect(defaultDcaConfig).toMatchObject({ minDcaOrders: 1, maxDcaOrders: 2 });
+  it('los valores por defecto son 2 órdenes fijas: mínimo 2 y máximo 2 (TB-32)', () => {
+    expect(defaultDcaConfig).toMatchObject({ minDcaOrders: 2, maxDcaOrders: 2 });
   });
 
   it('con capital de sobra y la configuración por defecto elige 2 y dcaOrderCountLimit es null (es el máximo)', () => {
@@ -1090,7 +1090,7 @@ describe('buildDcaPlan (TB-32): cantidad de órdenes DCA de 1 a 2', () => {
   });
 
   it('elige la mayor cantidad que cumple: con capital justo para 1 pero no para 2 devuelve 1 y explica por qué no 2', () => {
-    const plan = expectPlan(buildPlan(tightStopInput(10, 147.59)));
+    const plan = expectPlan(buildPlan(tightStopInput(10, 147.59), parseDcaConfig({ minDcaOrders: 1, maxDcaOrders: 2 })));
     expect(plan.dcaOrderCount).toBe(1);
     expect(plan.dcaOrderCountLimit).toMatchObject({ code: 'min_notional' });
   });

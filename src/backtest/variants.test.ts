@@ -8,7 +8,7 @@ import { defaultRiskConfig } from '../config/risk.js';
 import type { StudyConfigs } from './study.js';
 import { countVariants, parseVariantLines, variantLine, variantRecordOf, type VariantRecord } from './variants.js';
 
-const configs: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
+const configs: StudyConfigs = { grid: defaultGridConfig, dca: { ...defaultDcaConfig, minDcaOrders: 1 }, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
 const AT = Date.UTC(2026, 11, 9, 12, 0, 0);
 
 function record(over: Partial<VariantRecord>): VariantRecord {
@@ -26,7 +26,7 @@ describe('variantRecordOf', () => {
   });
 
   it('en la corrida suelta cuenta una variante con el valor pedido y solo de las estrategias corridas', () => {
-    const custom = { ...configs, dca: { ...defaultDcaConfig, takeProfitPct: 0.02 } };
+    const custom = { ...configs, dca: { ...defaultDcaConfig, minDcaOrders: 1, takeProfitPct: 0.02 } };
     const r = variantRecordOf({ ...run, strategies: ['dca'], mode: 'single', capital: 'ladder' }, custom, AT);
     expect(r.tried).toEqual({ dca: 1 });
     expect(r.params).toEqual({ capital: 'ladder', dcaTakeProfitPct: 0.02, dailyTrendFilter: true, minStopDistancePct: 0.03, dcaOrders: { min: 1, max: 2 } });

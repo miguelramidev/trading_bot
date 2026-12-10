@@ -15,7 +15,7 @@ describe('parseDcaConfig: valores por defecto', () => {
       rsiShortMin: 50,
       rsiShortMax: 60,
       touchLookbackCandles: 3,
-      minDcaOrders: 1,
+      minDcaOrders: 2,
       maxDcaOrders: 2,
       amountMultiplier: 1.5,
       takeProfitPct: 0.015,

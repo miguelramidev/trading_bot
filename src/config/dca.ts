@@ -30,8 +30,12 @@ export const dcaConfigSchema = z
      * queda a k ATR de la entrada. El mínimo de 1 es de Binance, confirmado por el CEO en la app: el bot Futures DCA no acepta
      * 0 órdenes DCA (si se pone 0, la app lo cambia a 1), así que un plan de solo base + stop + TP no se puede cargar.
      */
-    minDcaOrders: z.number().int().min(1).max(5).default(1),
-    /** Órdenes DCA máximas (Max DCA Orders de Binance; TB-32 baja el valor inicial de 5 a 2 por el capital chico). De 1 a 5. */
+    minDcaOrders: z.number().int().min(1).max(5).default(2),
+    /**
+     * Órdenes DCA máximas (Max DCA Orders de Binance). De 1 a 5. El default es 2 fijas (mínimo = máximo = 2): TB-32 probó
+     * 2 órdenes como la única variante con expectativa > 0 también con costos x2; el resultado es no concluyente y va a papel.
+     * Si el capital no alcanza para 2, la señal se rechaza (no baja a 1).
+     */
     maxDcaOrders: z.number().int().min(1).max(5).default(2),
     /**
      * DCA Order Amount Multiplier: cada orden DCA vale este múltiplo de la anterior (la primera, este
