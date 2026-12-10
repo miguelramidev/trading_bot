@@ -1,6 +1,16 @@
 // Backtest de TB-16: simuladores de posición (parte 5), datos, línea de régimen, cuenta y motor (parte 6). estudio e informe (parte 7).
 export { feeUsdt, fundingPaymentUsdt, marketFillPrice, scaleCosts, sideSign } from './costs.js';
 export { applyDcaFunding, closeDcaAtClose, closeDcaAtOpen, markDcaToMarket, openDca, stepDca } from './dca-sim.js';
+export {
+  applyDirectFunding,
+  closeDirectAtClose,
+  closeDirectAtOpen,
+  markDirectToMarket,
+  openDirect,
+  stepDirect,
+  stepDirectPending,
+} from './direct-sim.js';
+export type { DirectOpenResult, DirectPendingResult } from './direct-sim.js';
 export { applyGridFunding, closeGridAtClose, closeGridAtOpen, markGridToMarket, openGrid, stepGrid } from './grid-sim.js';
 export { createAccount, pauseAccount, recordClosedTrade, riskStateOf, signalCapital } from './account.js';
 export type { Account, AccountRules, CapitalMode, StageRecord } from './account.js';
@@ -19,6 +29,12 @@ export type {
   ClosedPosition,
   Costs,
   DcaPosition,
+  DirectClosedPosition,
+  DirectEntry,
+  DirectPendingOrder,
+  DirectPosition,
+  DirectRejectionCode,
+  DirectSignal,
   ExitReason,
   FundingCharge,
   GridPosition,

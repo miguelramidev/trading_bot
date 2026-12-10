@@ -1,7 +1,7 @@
 // Tipos de los simuladores de posición del backtest (TB-16, parte 5): costos, vela, posición abierta y cerrada.
 // Montos en USDT; porcentajes como fracción (0.0005 = 0,05%); fechas en milisegundos UTC.
 import type { Candle, SymbolFilters } from '../exchange/types.js';
-import type { Side } from '../risk/position-size.js';
+import type { RejectionCode, Side } from '../risk/position-size.js';
 
 /** Costos de ejecución (fracciones). En la corrida de costos ×2 se multiplican (`scaleCosts`) solo al simular. */
 export interface Costs {
@@ -122,3 +122,64 @@ export type Position = DcaPosition | GridPosition;
 
 /** Resultado de simular una vela: la posición sigue abierta o se cerró. */
 export type StepResult<P extends Position> = { position: P } | { closed: ClosedPosition };
+
+/** Cómo entra una operación directa: a mercado en la apertura de la vela siguiente, o con una orden límite. */
+export type DirectEntry = { type: 'market' } | { type: 'limit'; price: number };
+
+/** Señal de una operación directa (sin bot de Binance): lado, stop, take profit y forma de entrada. Precios ya redondeados al `tickSize`. */
+export interface DirectSignal {
+  symbol: string;
+  side: Side;
+  entry: DirectEntry;
+  stopPrice: number;
+  takeProfitPrice: number;
+}
+
+/** Motivo de rechazo de una operación directa: los de `risk/` más el take profit mal puesto. */
+export type DirectRejectionCode = RejectionCode | 'invalid_take_profit';
+
+/**
+ * Operación directa abierta (TB-31). Tipo propio, fuera de la unión `Position`: el motor lo enchufa en TB-33.
+ * Estado entre velas: se reemplaza entero en cada paso.
+ */
+export interface DirectPosition {
+  strategy: 'direct';
+  symbol: string;
+  side: Side;
+  filters: SymbolFilters;
+  /** `openTime` de la vela donde se llenó la entrada. */
+  openedAt: number;
+  entryPrice: number;
+  stopPrice: number;
+  takeProfitPrice: number;
+  /** Cantidad llena (positiva, la dirección la da `side`). */
+  quantity: number;
+  feesUsdt: number;
+  fundingUsdt: number;
+  /** 1R: la pérdida planeada al stop que calculó `risk/` (comisiones incluidas). */
+  riskUsdt: number;
+  /** Margen aislado puesto: lo máximo que se pierde (bruto) si el precio llega a la liquidación. */
+  marginUsdt: number;
+  /** Liquidación estimada que calculó `risk/` al dimensionar. */
+  liquidationPrice: number;
+}
+
+/** Orden límite de entrada todavía sin llenar, con la cantidad ya calculada por `risk/`. */
+export interface DirectPendingOrder {
+  signal: DirectSignal & { entry: { type: 'limit'; price: number } };
+  filters: SymbolFilters;
+  quantity: number;
+  riskUsdt: number;
+  marginUsdt: number;
+  liquidationPrice: number;
+  /** `openTime` de la vela en la que se puso la orden. */
+  placedAt: number;
+}
+
+/** Operación directa cerrada: el formato de `ClosedPosition` con `strategy: 'direct'`, los lados reales y el resultado en R. */
+export type DirectClosedPosition = Omit<ClosedPosition, 'strategy' | 'side'> & {
+  strategy: 'direct';
+  side: Side;
+  /** Neto ÷ riesgo planeado. */
+  rMultiple: number;
+};
