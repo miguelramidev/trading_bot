@@ -10,6 +10,8 @@ Los términos del proyecto con su significado exacto, y las palabras que no se u
 | **operación** | En métricas, un bot o una operación directa desde que se abre hasta que se cierra (un Grid, una ronda de DCA o un breakout de tendencia), con su resultado neto. | trade, orden (para el bot entero) |
 | **operación directa** | Una operación que el CEO pone a mano en Binance Futures, sin bot del exchange: una orden límite de entrada, un stop y un take profit, con una sola posición abierta. El backtest la simula con `src/backtest/direct-sim.ts`. | trade manual, posición manual |
 | **breakout de tendencia** | La estrategia de operación directa de TB-33: el cierre rompe el canal Donchian de 20 velas (4h o 1d) a favor de la tendencia diaria de 50 días; entrada límite al cierre, stop a 2 ATR y take profit a 2R. Vive en `src/strategies/breakout/`. | ruptura, breakout (a secas) |
+| **corrida de papel** | Período continuo en que el bot evalúa en vivo con una configuración fija, desde `started_at` hasta `ended_at` (tabla `runs`); es la unidad que se compara con el backtest del mismo período. Se cierra con `pnpm dev --new-run`. | sesión, prueba |
+| **turno** | El permiso de una sola máquina para escribir y notificar sobre la corrida de papel abierta (`lease_holder`, `lease_host`, `lease_until`). Se renueva cada hora, vence a las 2 h si la máquina cae, y `--take-over` lo toma a la fuerza. | lock, bloqueo |
 | **tramo de optimización** | El 70% más viejo del período del backtest, donde se eligen los parámetros. | |
 | **tramo de validación** | El 30% más nuevo del período del backtest, que se mira una sola vez con los parámetros ya elegidos. | |
 | **corrida fija** | Backtest con $50 constantes, sin pausa por drawdown. | |

@@ -1,7 +1,7 @@
 // Registro del modo papel en Postgres (TB-14, diseño TB-35): abrir o retomar la corrida, cargar lo registrado,
 // guardar los efectos de un cierre en una transacción corta, registrar decisiones del CEO y marcar envíos.
 // Toda escritura es idempotente (clave única + ON CONFLICT DO NOTHING) y devuelve solo lo que se insertó de verdad.
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { ExitReason } from '../backtest/types.js';
 import type { Db, DbHandle } from '../db/client.js';
 import type { MetricsStrategy } from '../metrics/index.js';
@@ -99,13 +99,40 @@ export interface AppliedEffects {
   closeAlerts: SignalRow[];
 }
 
-/** Datos para abrir una corrida. */
+/** Quién pide el turno de la corrida y por cuánto: `holder` es el id de instancia, `host` el nombre de la máquina. */
+export interface LeaseRequest {
+  holder: string;
+  host: string;
+  /** Vida del turno (ms) desde cada toma o renovación (`leaseTtlMs` de `config/paper.ts`). */
+  ttlMs: number;
+}
+
+/** Datos para abrir una corrida. Con `lease`, una corrida nueva nace con el turno ya tomado (en el mismo insert). */
 export interface OpenRunInput {
   mode: 'paper' | 'live';
   configHash: string;
   config: unknown;
   startedAt: Date;
+  lease?: LeaseRequest;
 }
+
+/** Resultado de pedir el turno de una corrida de papel. */
+export type AcquireLeaseResult =
+  | { kind: 'acquired'; run: RunRow }
+  | { kind: 'held_by'; host: string; until: Date }
+  /** Esa corrida no existe o ya está cerrada: hay que abrir otra con `openOrResumeRun` (con `lease`). */
+  | { kind: 'no_open_run' };
+
+/** La corrida se cerró (otra máquina con `--new-run`) mientras este proceso todavía quería escribir en ella. */
+export class RunClosedError extends Error {
+  constructor(readonly runId: number) {
+    super(`La corrida ${runId} ya está cerrada: no se escribe más en ella.`);
+    this.name = 'RunClosedError';
+  }
+}
+
+/** Vencimiento del turno según el reloj de Postgres (no el de la máquina). */
+const leaseUntilSql = (ttlMs: number) => sql`now() + ${ttlMs}::double precision * interval '1 millisecond'`;
 
 /** Resultado de abrir o retomar: nunca tira error por una configuración distinta. */
 export type OpenRunResult =
@@ -141,12 +168,87 @@ async function readOpenRun(db: Db, mode: string): Promise<RunRow | undefined> {
  * Hash distinto en la abierta: devuelve `config_changed` con esa corrida, sin tocar nada.
  */
 export async function openOrResumeRun({ db, run }: StoreDeps, input: OpenRunInput): Promise<OpenRunResult> {
+  const { lease, ...rest } = input;
+  const values = lease
+    ? { ...rest, leaseHolder: lease.holder, leaseHost: lease.host, leaseUntil: leaseUntilSql(lease.ttlMs) }
+    : rest;
   return run(async () => {
-    const inserted = await db.insert(runs).values(input).onConflictDoNothing().returning();
+    const inserted = await db.insert(runs).values(values).onConflictDoNothing().returning();
     if (inserted[0]) return { kind: 'opened', run: inserted[0] };
     const open = await readOpenRun(db, input.mode);
     if (!open) throw new Error(`No hay corrida abierta del modo ${input.mode} tras un conflicto de inserción`);
     return { kind: open.configHash === input.configHash ? 'resumed' : 'config_changed', run: open };
+  });
+}
+
+/** La corrida de papel `runId`, solo si sigue abierta: el turno siempre está atado a una corrida concreta. */
+const openPaperRunWhere = (runId: number) => and(eq(runs.id, runId), eq(runs.mode, 'paper'), isNull(runs.endedAt));
+
+/**
+ * Toma o renueva el turno de la corrida de papel `runId` (solo si sigue abierta) con UN `UPDATE` condicional (reloj de Postgres): solo si el
+ * turno es propio, está vencido o nadie lo tiene. Con `takeOver` lo toma a la fuerza. Si otra máquina lo tiene vivo, devuelve `held_by`;
+ * si la corrida se cerró, `no_open_run`.
+ */
+export async function acquireLease(
+  { db, run }: StoreDeps,
+  runId: number,
+  request: LeaseRequest & { takeOver: boolean },
+): Promise<AcquireLeaseResult> {
+  return run(async () => {
+    const open = openPaperRunWhere(runId);
+    const free = or(eq(runs.leaseHolder, request.holder), isNull(runs.leaseUntil), sql`${runs.leaseUntil} < now()`);
+    const taken = await db
+      .update(runs)
+      .set({ leaseHolder: request.holder, leaseHost: request.host, leaseUntil: leaseUntilSql(request.ttlMs) })
+      .where(request.takeOver ? open : and(open, free))
+      .returning();
+    if (taken[0]) return { kind: 'acquired', run: taken[0] };
+    const [current] = await db.select().from(runs).where(open).limit(1);
+    if (!current) return { kind: 'no_open_run' };
+    if (current.leaseHost === null || current.leaseUntil === null) {
+      throw new Error('El turno de la corrida cambió mientras se pedía; volvé a intentar');
+    }
+    return { kind: 'held_by', host: current.leaseHost, until: current.leaseUntil };
+  });
+}
+
+/**
+ * Renueva el turno propio de la corrida `runId` (mismo `UPDATE` que `acquireLease` sin `takeOver`, atado a esa corrida). `false`: la corrida
+ * se cerró, o el turno es de otra máquina y está vivo. OJO: si el turno está vencido o libre, un renovar de otra máquina lo toma igual
+ * (por eso el turno se renueva cada hora y dura dos); lo que nunca pasa es que renueve el de otra corrida.
+ */
+export async function renewLease(deps: StoreDeps, runId: number, request: LeaseRequest): Promise<boolean> {
+  return (await acquireLease(deps, runId, { ...request, takeOver: false })).kind === 'acquired';
+}
+
+/** Libera el turno de la corrida `runId` (los tres campos en nulo) solo si es del `holder`. Devuelve `false` si ya no lo tenía. */
+export async function releaseLease({ db, run }: StoreDeps, runId: number, holder: string): Promise<boolean> {
+  return run(async () => {
+    const rows = await db
+      .update(runs)
+      .set({ leaseHolder: null, leaseHost: null, leaseUntil: null })
+      .where(and(openPaperRunWhere(runId), eq(runs.leaseHolder, holder)))
+      .returning({ id: runs.id });
+    return rows.length > 0;
+  });
+}
+
+/** La corrida de papel abierta tal como está, con si su turno sigue vivo según el reloj de Postgres. */
+export interface OpenRunPeek {
+  run: RunRow;
+  /** `lease_until > now()` en SQL: `false` si no hay turno o venció. */
+  leaseAlive: boolean;
+}
+
+/** Mira la corrida de papel abierta (si hay) SIN tomar el turno ni escribir. */
+export async function peekOpenRun({ db, run }: StoreDeps): Promise<OpenRunPeek | undefined> {
+  return run(async () => {
+    const rows = await db
+      .select({ run: runs, leaseAlive: sql<boolean>`coalesce(${runs.leaseUntil} > now(), false)` })
+      .from(runs)
+      .where(and(eq(runs.mode, 'paper'), isNull(runs.endedAt)))
+      .limit(1);
+    return rows[0];
   });
 }
 
@@ -189,6 +291,7 @@ export async function loadRecorded({ db, run }: StoreDeps, runId: number): Promi
  * Guarda los efectos de un cierre en UNA transacción corta, con `ON CONFLICT DO NOTHING RETURNING`.
  * Devuelve solo lo que se insertó (o se marcó) de verdad: lo repetido ya se había registrado y mandado.
  * Sin nada que guardar no abre transacción ni toca la base.
+ * @throws RunClosedError si la corrida ya tiene `ended_at` (no escribe nada).
  * @throws Error si un resultado o aviso nombra una señal que no existe en la corrida (revierte todo).
  */
 export async function recordCloseEffects(
@@ -201,6 +304,9 @@ export async function recordCloseEffects(
 
   return run(() =>
     db.transaction(async (tx) => {
+      // Con la corrida cerrada (otra máquina con `--new-run`) no se escribe nada; el candado impide que se cierre a mitad de esta transacción.
+      const stillOpen = await tx.select({ id: runs.id }).from(runs).where(and(eq(runs.id, runId), isNull(runs.endedAt))).for('share');
+      if (stillOpen.length === 0) throw new RunClosedError(runId);
       const newSignals =
         effects.signals.length === 0
           ? []
@@ -270,7 +376,7 @@ export async function recordDecision(
 export async function markNotified(
   { db, run }: StoreDeps,
   signalId: number,
-  sent: { at: Date; telegramMessageId: number },
+  sent: { at: Date; telegramMessageId: number | null },
 ): Promise<boolean> {
   return run(async () => {
     const rows = await db
@@ -362,3 +468,29 @@ export async function listPendingOutcomes(
       .orderBy(asc(outcomes.closedAt), asc(outcomes.signalId)),
   );
 }
+
+/** Las operaciones del registro ya atadas a su base: es lo que recibe el runner (y lo que el test reemplaza). */
+export function bindStore(deps: StoreDeps) {
+  return {
+    openOrResumeRun: (input: OpenRunInput) => openOrResumeRun(deps, input),
+    acquireLease: (runId: number, request: LeaseRequest & { takeOver: boolean }) => acquireLease(deps, runId, request),
+    renewLease: (runId: number, request: LeaseRequest) => renewLease(deps, runId, request),
+    releaseLease: (runId: number, holder: string) => releaseLease(deps, runId, holder),
+    peekOpenRun: () => peekOpenRun(deps),
+    closeRun: (runId: number, endedAt: Date) => closeRun(deps, runId, endedAt),
+    loadRecorded: (runId: number) => loadRecorded(deps, runId),
+    recordCloseEffects: (runId: number, effects: CloseEffects) => recordCloseEffects(deps, runId, effects),
+    recordDecision: (decision: NewDecision) => recordDecision(deps, decision),
+    markNotified: (signalId: number, sent: { at: Date; telegramMessageId: number | null }) => markNotified(deps, signalId, sent),
+    markNotifyError: (signalId: number, error: string) => markNotifyError(deps, signalId, error),
+    markCloseAlertSent: (signalId: number, at: Date) => markCloseAlertSent(deps, signalId, at),
+    markOutcomeNotified: (signalId: number, at: Date) => markOutcomeNotified(deps, signalId, at),
+    markOutcomeNotifyError: (signalId: number, error: string) => markOutcomeNotifyError(deps, signalId, error),
+    listPendingNotifications: (runId: number) => listPendingNotifications(deps, runId),
+    listPendingCloseAlerts: (runId: number) => listPendingCloseAlerts(deps, runId),
+    listPendingOutcomes: (runId: number) => listPendingOutcomes(deps, runId),
+  };
+}
+
+/** Registro atado a una base. */
+export type Store = ReturnType<typeof bindStore>;

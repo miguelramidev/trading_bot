@@ -1,0 +1,674 @@
+{
+  "id": "966aa062-1b1b-48ae-bafb-09059d4f0520",
+  "prevId": "dadb415f-f0af-42a1-b817-5b048c1a7fe6",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.decisions": {
+      "name": "decisions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "decisions_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "signal_id": {
+          "name": "signal_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "declared_price": {
+          "name": "declared_price",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "marked_at": {
+          "name": "marked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "telegram_update_id": {
+          "name": "telegram_update_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "decisions_telegram_update_id_key": {
+          "name": "decisions_telegram_update_id_key",
+          "columns": [
+            {
+              "expression": "telegram_update_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "decisions_signal_id_idx": {
+          "name": "decisions_signal_id_idx",
+          "columns": [
+            {
+              "expression": "signal_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "decisions_signal_id_signals_id_fk": {
+          "name": "decisions_signal_id_signals_id_fk",
+          "tableFrom": "decisions",
+          "tableTo": "signals",
+          "columnsFrom": [
+            "signal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "decisions_declared_price_finite_check": {
+          "name": "decisions_declared_price_finite_check",
+          "value": "\"decisions\".\"declared_price\" is null or (\"decisions\".\"declared_price\" <> 'NaN'::numeric and \"decisions\".\"declared_price\" > '-Infinity'::numeric and \"decisions\".\"declared_price\" < 'Infinity'::numeric)"
+        },
+        "decisions_kind_check": {
+          "name": "decisions_kind_check",
+          "value": "\"decisions\".\"kind\" in ('taken', 'ignored', 'entry_price')"
+        },
+        "decisions_declared_price_check": {
+          "name": "decisions_declared_price_check",
+          "value": "(\"decisions\".\"kind\" = 'entry_price' and \"decisions\".\"declared_price\" is not null and \"decisions\".\"declared_price\" > 0)\n        or (\"decisions\".\"kind\" <> 'entry_price' and \"decisions\".\"declared_price\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.outcomes": {
+      "name": "outcomes",
+      "schema": "",
+      "columns": {
+        "signal_id": {
+          "name": "signal_id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "opened_at": {
+          "name": "opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entry_price": {
+          "name": "entry_price",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exit_reason": {
+          "name": "exit_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exit_price": {
+          "name": "exit_price",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "filled_orders": {
+          "name": "filled_orders",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "total_orders": {
+          "name": "total_orders",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "capital_at_open": {
+          "name": "capital_at_open",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "risk_usdt": {
+          "name": "risk_usdt",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "gross_pnl_usdt": {
+          "name": "gross_pnl_usdt",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fees_usdt": {
+          "name": "fees_usdt",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "funding_usdt": {
+          "name": "funding_usdt",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "net_pnl_usdt": {
+          "name": "net_pnl_usdt",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notify_error": {
+          "name": "notify_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "outcomes_signal_id_signals_id_fk": {
+          "name": "outcomes_signal_id_signals_id_fk",
+          "tableFrom": "outcomes",
+          "tableTo": "signals",
+          "columnsFrom": [
+            "signal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "outcomes_status_check": {
+          "name": "outcomes_status_check",
+          "value": "\"outcomes\".\"status\" in ('closed', 'not_opened')"
+        },
+        "outcomes_source_check": {
+          "name": "outcomes_source_check",
+          "value": "\"outcomes\".\"source\" in ('simulated', 'declared')"
+        },
+        "outcomes_exit_reason_check": {
+          "name": "outcomes_exit_reason_check",
+          "value": "\"outcomes\".\"exit_reason\" is null or \"outcomes\".\"exit_reason\" in ('take_profit', 'stop', 'liquidation', 'close_signal', 'stop_bottom', 'stop_top', 'out_of_range', 'adx_trend', 'end_of_data')"
+        },
+        "outcomes_closed_fields_check": {
+          "name": "outcomes_closed_fields_check",
+          "value": "\"outcomes\".\"status\" <> 'closed' or (\"outcomes\".\"opened_at\" is not null and \"outcomes\".\"entry_price\" is not null\n        and \"outcomes\".\"closed_at\" is not null and \"outcomes\".\"exit_reason\" is not null and \"outcomes\".\"exit_price\" is not null\n        and \"outcomes\".\"net_pnl_usdt\" is not null and \"outcomes\".\"gross_pnl_usdt\" is not null and \"outcomes\".\"fees_usdt\" is not null\n        and \"outcomes\".\"funding_usdt\" is not null and \"outcomes\".\"risk_usdt\" is not null and \"outcomes\".\"capital_at_open\" is not null)"
+        },
+        "outcomes_entry_price_finite_check": {
+          "name": "outcomes_entry_price_finite_check",
+          "value": "\"outcomes\".\"entry_price\" is null or (\"outcomes\".\"entry_price\" <> 'NaN'::numeric and \"outcomes\".\"entry_price\" > '-Infinity'::numeric and \"outcomes\".\"entry_price\" < 'Infinity'::numeric)"
+        },
+        "outcomes_exit_price_finite_check": {
+          "name": "outcomes_exit_price_finite_check",
+          "value": "\"outcomes\".\"exit_price\" is null or (\"outcomes\".\"exit_price\" <> 'NaN'::numeric and \"outcomes\".\"exit_price\" > '-Infinity'::numeric and \"outcomes\".\"exit_price\" < 'Infinity'::numeric)"
+        },
+        "outcomes_capital_at_open_finite_check": {
+          "name": "outcomes_capital_at_open_finite_check",
+          "value": "\"outcomes\".\"capital_at_open\" is null or (\"outcomes\".\"capital_at_open\" <> 'NaN'::numeric and \"outcomes\".\"capital_at_open\" > '-Infinity'::numeric and \"outcomes\".\"capital_at_open\" < 'Infinity'::numeric)"
+        },
+        "outcomes_risk_usdt_finite_check": {
+          "name": "outcomes_risk_usdt_finite_check",
+          "value": "\"outcomes\".\"risk_usdt\" is null or (\"outcomes\".\"risk_usdt\" <> 'NaN'::numeric and \"outcomes\".\"risk_usdt\" > '-Infinity'::numeric and \"outcomes\".\"risk_usdt\" < 'Infinity'::numeric)"
+        },
+        "outcomes_gross_pnl_usdt_finite_check": {
+          "name": "outcomes_gross_pnl_usdt_finite_check",
+          "value": "\"outcomes\".\"gross_pnl_usdt\" is null or (\"outcomes\".\"gross_pnl_usdt\" <> 'NaN'::numeric and \"outcomes\".\"gross_pnl_usdt\" > '-Infinity'::numeric and \"outcomes\".\"gross_pnl_usdt\" < 'Infinity'::numeric)"
+        },
+        "outcomes_fees_usdt_finite_check": {
+          "name": "outcomes_fees_usdt_finite_check",
+          "value": "\"outcomes\".\"fees_usdt\" is null or (\"outcomes\".\"fees_usdt\" <> 'NaN'::numeric and \"outcomes\".\"fees_usdt\" > '-Infinity'::numeric and \"outcomes\".\"fees_usdt\" < 'Infinity'::numeric)"
+        },
+        "outcomes_funding_usdt_finite_check": {
+          "name": "outcomes_funding_usdt_finite_check",
+          "value": "\"outcomes\".\"funding_usdt\" is null or (\"outcomes\".\"funding_usdt\" <> 'NaN'::numeric and \"outcomes\".\"funding_usdt\" > '-Infinity'::numeric and \"outcomes\".\"funding_usdt\" < 'Infinity'::numeric)"
+        },
+        "outcomes_net_pnl_usdt_finite_check": {
+          "name": "outcomes_net_pnl_usdt_finite_check",
+          "value": "\"outcomes\".\"net_pnl_usdt\" is null or (\"outcomes\".\"net_pnl_usdt\" <> 'NaN'::numeric and \"outcomes\".\"net_pnl_usdt\" > '-Infinity'::numeric and \"outcomes\".\"net_pnl_usdt\" < 'Infinity'::numeric)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.runs": {
+      "name": "runs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "runs_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "config_hash": {
+          "name": "config_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "config": {
+          "name": "config",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "lease_holder": {
+          "name": "lease_holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_host": {
+          "name": "lease_host",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_until": {
+          "name": "lease_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "runs_one_open_per_mode": {
+          "name": "runs_one_open_per_mode",
+          "columns": [
+            {
+              "expression": "mode",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"runs\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "runs_mode_check": {
+          "name": "runs_mode_check",
+          "value": "\"runs\".\"mode\" in ('paper', 'live')"
+        },
+        "runs_lease_all_or_none": {
+          "name": "runs_lease_all_or_none",
+          "value": "(\"runs\".\"lease_holder\" is null) = (\"runs\".\"lease_until\" is null) and (\"runs\".\"lease_holder\" is null) = (\"runs\".\"lease_host\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.signals": {
+      "name": "signals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "signals_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "symbol": {
+          "name": "symbol",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy": {
+          "name": "strategy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reject_code": {
+          "name": "reject_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reject_reason": {
+          "name": "reject_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "side": {
+          "name": "side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "regime": {
+          "name": "regime",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "daily_trend": {
+          "name": "daily_trend",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decision_price": {
+          "name": "decision_price",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan": {
+          "name": "plan",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "summary": {
+          "name": "summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "max_loss_usdt": {
+          "name": "max_loss_usdt",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "late": {
+          "name": "late",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "telegram_message_id": {
+          "name": "telegram_message_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notify_error": {
+          "name": "notify_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "close_alert_at": {
+          "name": "close_alert_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "close_alert_sent_at": {
+          "name": "close_alert_sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "signals_run_symbol_strategy_decided_at_key": {
+          "name": "signals_run_symbol_strategy_decided_at_key",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "symbol",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "strategy",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "decided_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "signals_run_id_runs_id_fk": {
+          "name": "signals_run_id_runs_id_fk",
+          "tableFrom": "signals",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "signals_strategy_check": {
+          "name": "signals_strategy_check",
+          "value": "\"signals\".\"strategy\" in ('dca', 'grid', 'breakout')"
+        },
+        "signals_status_check": {
+          "name": "signals_status_check",
+          "value": "\"signals\".\"status\" in ('approved', 'strategy_rejected', 'risk_rejected', 'skipped_gap')"
+        },
+        "signals_reject_fields_check": {
+          "name": "signals_reject_fields_check",
+          "value": "(\"signals\".\"status\" in ('approved', 'skipped_gap') and \"signals\".\"reject_code\" is null and \"signals\".\"reject_reason\" is null)\n        or (\"signals\".\"status\" in ('strategy_rejected', 'risk_rejected') and \"signals\".\"reject_code\" is not null and \"signals\".\"reject_reason\" is not null)"
+        },
+        "signals_side_check": {
+          "name": "signals_side_check",
+          "value": "\"signals\".\"side\" is null or \"signals\".\"side\" in ('long', 'short', 'neutral')"
+        },
+        "signals_decision_price_check": {
+          "name": "signals_decision_price_check",
+          "value": "\"signals\".\"decision_price\" > 0"
+        },
+        "signals_decision_price_finite_check": {
+          "name": "signals_decision_price_finite_check",
+          "value": "\"signals\".\"decision_price\" is null or (\"signals\".\"decision_price\" <> 'NaN'::numeric and \"signals\".\"decision_price\" > '-Infinity'::numeric and \"signals\".\"decision_price\" < 'Infinity'::numeric)"
+        },
+        "signals_max_loss_usdt_finite_check": {
+          "name": "signals_max_loss_usdt_finite_check",
+          "value": "\"signals\".\"max_loss_usdt\" is null or (\"signals\".\"max_loss_usdt\" <> 'NaN'::numeric and \"signals\".\"max_loss_usdt\" > '-Infinity'::numeric and \"signals\".\"max_loss_usdt\" < 'Infinity'::numeric)"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

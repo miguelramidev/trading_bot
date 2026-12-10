@@ -7,13 +7,15 @@ import type { PaperConfig } from './config/paper.js';
 import type { ExchangeAdapter, ExchangeLogger } from './exchange/index.js';
 import { createMarketFeed, type FeedClock, type MarketFeed } from './market/index.js';
 import { createLiveMarketData, type LiveMarketData } from './market/live-data.js';
-import { createPaperRunner } from './tracking/paper-runner.js';
+import { createPaperRunner, type PaperRegistry, type PaperRunner } from './tracking/paper-runner.js';
 import type { PaperRun } from './tracking/replay.js';
 
 /** Corrida de papel que arranca la aplicación y su configuración. */
 export interface PaperSetup {
   run: PaperRun;
   config: PaperConfig;
+  /** Registro en la base (TB-38). Sin esto el papel sigue en memoria. */
+  registry?: PaperRegistry;
 }
 
 /** Dependencias de `startApp`. */
@@ -32,8 +34,11 @@ export interface AppDeps {
 /** La aplicación en marcha. */
 export interface App {
   feed: MarketFeed;
-  /** Cierra el feed y sus conexiones. */
-  stop(): Promise<void>;
+  /**
+   * Cierre limpio: termina lo que el runner tenía en cola, libera el turno (salvo `release: false`, cuando otra máquina ya lo tomó) y
+   * cierra los datos de mercado y el feed.
+   */
+  stop(options?: { release?: boolean }): Promise<void>;
 }
 
 /**
@@ -57,33 +62,37 @@ export async function startApp(deps: AppDeps): Promise<App> {
       'candle_closed',
     );
   });
-  const liveData =
+  const paper =
     deps.paper === undefined
       ? undefined
       : startPaper(deps.paper, { adapter, feed, config, logger, now: () => clock?.now?.() ?? Date.now() });
   await feed.start();
   try {
-    await liveData?.start();
+    await paper?.data.start();
   } catch (error) {
     logger.error({ error: error instanceof Error ? error.message : String(error) }, 'paper_start_failed');
-    liveData?.stop();
+    paper?.data.stop();
     await feed.stop();
     throw error;
   }
   return {
     feed,
-    stop: async () => {
-      liveData?.stop();
+    stop: async (options = {}) => {
+      if (paper !== undefined) {
+        await paper.runner.idle();
+        if (options.release !== false) await paper.runner.release();
+        paper.data.stop();
+      }
       await feed.stop();
     },
   };
 }
 
-/** Arma los datos en vivo y el runner del modo papel; hay que llamar a `start()` de lo devuelto después de arrancar el feed. */
+/** Arma los datos en vivo y el runner del modo papel; hay que llamar a `start()` de los datos después de arrancar el feed. */
 function startPaper(
   paper: PaperSetup,
   parts: { adapter: ExchangeAdapter; feed: MarketFeed; config: MarketConfig; logger: ExchangeLogger; now: () => number },
-): LiveMarketData {
+): { data: LiveMarketData; runner: PaperRunner } {
   const { adapter, feed, config, logger, now } = parts;
   const data = createLiveMarketData({
     adapter,
@@ -97,7 +106,14 @@ function startPaper(
     logger,
     clock: { now },
   });
-  createPaperRunner({ run: paper.run, data, config: paper.config, logger, clock: { now } });
+  const runner = createPaperRunner({
+    run: paper.run,
+    data,
+    config: paper.config,
+    logger,
+    clock: { now },
+    ...(paper.registry === undefined ? {} : { registry: paper.registry }),
+  });
   logger.info({ runStart: new Date(paper.run.startedAt).toISOString(), symbols: paper.run.symbols, strategies: paper.run.strategies }, 'paper_run_ready');
-  return data;
+  return { data, runner };
 }

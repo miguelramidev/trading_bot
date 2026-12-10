@@ -33,6 +33,8 @@ export interface PaperRun {
   account: RunSpec['account'];
   regimeConfig: RegimeConfig;
   trendConfig: TrendConfig;
+  /** Tamaño de las ventanas que ve `advise` (`market.historyCandles`). Cambia las señales, así que entra en la foto de la configuración. */
+  historyCandles?: number;
 }
 
 /** Estado de la corrida en el cierre `t`, calculado desde cero con las velas. */
@@ -84,6 +86,7 @@ export function replayRun(raw: Readonly<Record<string, RawSymbolData>>, run: Pap
     costs: run.costs,
     capitalMode: 'fixed',
     account: run.account,
+    ...(run.historyCandles === undefined ? {} : { historyCandles: run.historyCandles }),
     live: { recordAdvice: true, keepOpenAtEnd: true },
   });
   const live = result.live;
