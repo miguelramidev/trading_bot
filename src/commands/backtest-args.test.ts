@@ -52,16 +52,17 @@ describe('parseBacktestArgs: pedido válido', () => {
     expect(parse(valid).command).toEqual({ strategy: 'dca', symbol: 'SOLUSDT', from: '2025-01-01', to: '2025-06-30', mode: 'study' });
   });
 
-  it('--strategy all pide grid, dca y breakout; grid pide solo grid', () => {
-    expect(parseBacktestArgs(['--strategy', 'all', ...without('--strategy')], DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca', 'breakout']);
+  it('--strategy all con todo habilitado pide grid, dca y breakout; grid pide solo grid', () => {
+    expect(parseBacktestArgs(['--strategy', 'all', ...without('--strategy')], DEFAULT_SYMBOLS, NOW, true, true).strategies).toEqual(['grid', 'dca', 'breakout']);
     expect(parse(['--strategy', 'grid', ...without('--strategy')]).strategies).toEqual(['grid']);
   });
 
-  it('--strategy all deja afuera el Grid mientras está pausado (por defecto) y lo incluye si está habilitado', () => {
+  it('--strategy all deja afuera el Grid pausado y el breakout archivado (por defecto) y los incluye si están habilitados', () => {
     const argv = ['--strategy', 'all', ...without('--strategy')];
-    expect(parse(argv).strategies).toEqual(['dca', 'breakout']);
-    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca', 'breakout']);
-    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, false).strategies).toEqual(['dca', 'breakout']);
+    expect(parse(argv).strategies).toEqual(['dca']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, true).strategies).toEqual(['grid', 'dca']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, false, true).strategies).toEqual(['dca', 'breakout']);
+    expect(parseBacktestArgs(argv, DEFAULT_SYMBOLS, NOW, false, false).strategies).toEqual(['dca']);
   });
 
   it('--strategy breakout pide solo el breakout', () => {
@@ -71,7 +72,7 @@ describe('parseBacktestArgs: pedido válido', () => {
   it('--breakout-timeframe vale en study y en single, con breakout o all', () => {
     const rest = without('--strategy');
     expect(parse(['--strategy', 'breakout', ...rest, '--breakout-timeframe', '1d']).breakoutTimeframe).toBe('1d');
-    expect(parse(['--strategy', 'all', ...rest, '--breakout-timeframe', '4h', '--mode', 'single']).breakoutTimeframe).toBe('4h');
+    expect(parseBacktestArgs(['--strategy', 'all', ...rest, '--breakout-timeframe', '4h', '--mode', 'single'], DEFAULT_SYMBOLS, NOW, false, true).breakoutTimeframe).toBe('4h');
     expect(parse(['--strategy', 'breakout', ...rest]).breakoutTimeframe).toBeUndefined();
   });
 
@@ -81,18 +82,18 @@ describe('parseBacktestArgs: pedido válido', () => {
     expect(messageOf(['--strategy', 'breakout', ...rest, '--breakout-timeframe', '1h'])).toContain('debe ser 4h o 1d');
   });
 
-  it('--breakout-timeframe: 4h y 1d en study y en single con breakout, y all con el Grid habilitado', () => {
+  it('--breakout-timeframe: 4h y 1d en study y en single con breakout, y all con el breakout habilitado', () => {
     const rest = without('--strategy');
     for (const mode of [[], ['--mode', 'single']]) {
       for (const tf of ['4h', '1d'] as const) {
         expect(parse(['--strategy', 'breakout', ...rest, ...mode, '--breakout-timeframe', tf]).breakoutTimeframe).toBe(tf);
       }
     }
-    expect(parseBacktestArgs(['--strategy', 'all', ...rest, '--breakout-timeframe', '1d'], DEFAULT_SYMBOLS, NOW, true).breakoutTimeframe).toBe('1d');
+    expect(parseBacktestArgs(['--strategy', 'all', ...rest, '--breakout-timeframe', '1d'], DEFAULT_SYMBOLS, NOW, false, true).breakoutTimeframe).toBe('1d');
   });
 
-  it('sin --breakout-timeframe la temporalidad de la config es 4h', () => {
-    expect(defaultBreakoutConfig.timeframe).toBe('4h');
+  it('sin --breakout-timeframe la temporalidad de la config es 1d (el 4h se descartó en TB-34)', () => {
+    expect(defaultBreakoutConfig.timeframe).toBe('1d');
     expect(parse(['--strategy', 'breakout', ...without('--strategy'), '--mode', 'single']).breakoutTimeframe).toBeUndefined();
   });
 

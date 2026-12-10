@@ -32,7 +32,7 @@ const COSTS = { makerFeeRate: 0.0002, takerFeeRate: 0.0005, slippageRate: 0.0005
 const H = (hours: number): number => T0 + hours * HOUR_MS;
 
 /** Canal de 10 velas y calentamiento de 20: bastan 21 velas de 4h (84 h) en vez de 101. */
-const CONFIG_4H = parseBreakoutConfig({ channelCandles: 10, atrWarmupCandles: 20 });
+const CONFIG_4H = parseBreakoutConfig({ timeframe: '4h', channelCandles: 10, atrWarmupCandles: 20 });
 
 function bar(hour: number, open: number, high: number, low: number, close: number): Bar {
   return { openTime: H(hour), open, high, low, close };

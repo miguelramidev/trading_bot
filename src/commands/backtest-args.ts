@@ -1,7 +1,7 @@
 // Argumentos de `pnpm backtest`: los lee con node:util parseArgs y los convierte en un BacktestRequest. Función pura: el reloj entra
 // por parámetro y los errores salen como BacktestArgsError con un mensaje en español y el uso.
 import { parseArgs } from 'node:util';
-import { parseBreakoutConfig, type BreakoutConfig } from '../config/breakout.js';
+import { defaultBreakoutConfig, parseBreakoutConfig, type BreakoutConfig } from '../config/breakout.js';
 import { parseDcaConfig } from '../config/dca.js';
 import { defaultGridConfig, parseGridConfig } from '../config/grid.js';
 import { INTERVAL_MS } from '../exchange/types.js';
@@ -18,7 +18,7 @@ export class BacktestArgsError extends Error {
 export const BACKTEST_USAGE = [
   'Uso: pnpm backtest --strategy <grid|dca|breakout|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD>',
   '                    [--mode study|single] [--dca-tp <fracción>] [--dca-orders <n|min-max>]\n                    [--dca-min-stop <fracción>] [--daily-filter on|off] [--grid-range <30-50>] [--capital fixed|ladder]\n                    [--breakout-timeframe 4h|1d]',
-  '  --strategy all corre las estrategias habilitadas (DCA y breakout: el Grid está en pausa, TB-28); --strategy grid lo corre igual.',
+  '  --strategy all corre las estrategias habilitadas (hoy solo DCA: el Grid está en pausa, TB-28, y el breakout archivado, TB-34); --strategy grid y --strategy breakout las corren igual.',
   '  --breakout-timeframe elige la temporalidad del breakout (por defecto la de la config); vale en study y en single y es la variante que se prueba.',
   '  --mode study (por defecto): estudio completo (optimización 70% / validación 30%).',
   '  --mode single: una sola corrida; admite --dca-tp, --dca-orders, --dca-min-stop, --daily-filter, --grid-range y --capital. Con study dan error.',
@@ -67,10 +67,15 @@ function required(value: string | undefined, flag: string): string {
   return value;
 }
 
-/** `all` deja afuera el Grid mientras esté pausado (TB-28); pedirlo con `--strategy grid` sigue valiendo. */
-function parseStrategies(text: string, gridEnabled: boolean): BacktestRequest['strategies'] {
+/** `all` deja afuera el Grid pausado (TB-28) y el breakout archivado (TB-34); pedirlos por nombre sigue valiendo. */
+function parseStrategies(text: string, gridEnabled: boolean, breakoutEnabled: boolean): BacktestRequest['strategies'] {
   if (text === 'grid' || text === 'dca' || text === 'breakout') return [text];
-  if (text === 'all') return gridEnabled ? ['grid', 'dca', 'breakout'] : ['dca', 'breakout'];
+  if (text === 'all') {
+    const enabled: BacktestRequest['strategies'] = ['dca'];
+    if (gridEnabled) enabled.unshift('grid');
+    if (breakoutEnabled) enabled.push('breakout');
+    return enabled;
+  }
   throw new BacktestArgsError(`--strategy debe ser grid, dca, breakout o all; recibí "${text}".\n${BACKTEST_USAGE}`);
 }
 
@@ -119,7 +124,7 @@ function parseOrders(text: string): { min: number; max: number } {
 /**
  * Convierte los argumentos de la línea de comandos en un pedido de backtest. `--to` es el día inclusivo y nunca pasa de la última vela
  * de 4h cerrada antes de `nowMs`.
- * `gridEnabled` (por defecto el de la config) decide si `all` incluye el Grid.
+ * `gridEnabled` y `breakoutEnabled` (por defecto los de la config) deciden si `all` incluye el Grid y el breakout.
  * @throws BacktestArgsError si falta una opción obligatoria, hay un valor inválido, una opción desconocida, `--dca-tp`, `--dca-orders`,
  *   `--dca-min-stop`, `--daily-filter`, `--grid-range` o `--capital` con el modo `study`, o `from` no es anterior a `to`.
  */
@@ -128,6 +133,7 @@ export function parseBacktestArgs(
   defaultSymbols: readonly string[],
   nowMs: number,
   gridEnabled: boolean = defaultGridConfig.enabled,
+  breakoutEnabled: boolean = defaultBreakoutConfig.enabled,
 ): BacktestRequest {
   let values;
   try {
@@ -174,7 +180,7 @@ export function parseBacktestArgs(
   const to = Math.min(lastClosed4h, dayStart('--to', toText) + DAY_MS);
   if (from >= to) throw new BacktestArgsError('--from debe ser anterior a --to y a la última vela de 4h cerrada.');
 
-  const strategies = parseStrategies(strategy, gridEnabled);
+  const strategies = parseStrategies(strategy, gridEnabled, breakoutEnabled);
   if (values['grid-range'] !== undefined && !strategies.includes('grid')) {
     throw new BacktestArgsError(`--grid-range solo se usa si el Grid está entre las estrategias (--strategy grid, o all con el Grid habilitado).\n${BACKTEST_USAGE}`);
   }
@@ -184,7 +190,7 @@ export function parseBacktestArgs(
   }
   const breakoutTimeframe = values['breakout-timeframe'];
   if (breakoutTimeframe !== undefined && !strategies.includes('breakout')) {
-    throw new BacktestArgsError(`--breakout-timeframe solo se usa si el breakout está entre las estrategias (--strategy breakout o all).\n${BACKTEST_USAGE}`);
+    throw new BacktestArgsError(`--breakout-timeframe solo se usa si el breakout está entre las estrategias (--strategy breakout, o all con el breakout habilitado).\n${BACKTEST_USAGE}`);
   }
   if (breakoutTimeframe !== undefined && breakoutTimeframe !== '4h' && breakoutTimeframe !== '1d') {
     throw new BacktestArgsError(`--breakout-timeframe debe ser 4h o 1d; recibí "${breakoutTimeframe}".\n${BACKTEST_USAGE}`);
