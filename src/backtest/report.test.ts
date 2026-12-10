@@ -79,9 +79,32 @@ describe('studyJson', () => {
 
   it('resume los datos por par con velas, huecos y funding', () => {
     const d = asRecord(asRecord(json['data'])[SYMBOL]);
-    expect(d).toMatchObject({ candles1h: bars.length, candles4h: bars.length / 4, fundingRows: 0, fundingMarkFallbacks: 0, fundingGaps: [] });
+    expect(d).toMatchObject({ candles1h: bars.length, candles4h: bars.length / 4, candles1d: 0, fundingRows: 0, fundingMarkFallbacks: 0, fundingGaps: [] });
     expect(d['historyFrom']).toBe('2024-01-01T00:00:00.000Z');
-    expect(d['candleGaps']).toEqual({ '1h': [], '4h': [] });
+    expect(d['candleGaps']).toEqual({ '1h': [], '4h': [], '1d': [] });
+  });
+
+  it('con velas y huecos diarios los cuenta y los pasa a ISO, sin tocar los de 1h y 4h', () => {
+    const base = symbolDataFrom1h(SYMBOL, bars);
+    const day = (n: number): number => T0 + n * DAY;
+    const candle1d = (n: number): (typeof base.candles1d)[number] => ({
+      symbol: SYMBOL, interval: '1d', openTime: day(n), closeTime: day(n + 1) - 1, open: 10, high: 11, low: 9, close: 10, volume: 1, quoteVolume: 10, trades: 1,
+    });
+    const withDaily = {
+      ...base,
+      candles1d: [candle1d(0), candle1d(1), candle1d(2)],
+      candleGaps: { ...base.candleGaps, '1d': [{ from: day(5), to: day(6), kind: 'gap' as const }] },
+    };
+    const out = studyJson(study, { ...metaFor(defaults), data: { [SYMBOL]: withDaily } });
+    const d = asRecord(asRecord(out['data'])[SYMBOL]);
+    expect(d['candles1d']).toBe(3);
+    expect(d['candles1h']).toBe(bars.length);
+    expect(d['candles4h']).toBe(bars.length / 4);
+    expect(asRecord(d['candleGaps'])).toEqual({
+      '1h': [],
+      '4h': [],
+      '1d': [{ from: '2024-01-06T00:00:00.000Z', to: '2024-01-07T00:00:00.000Z', kind: 'gap' }],
+    });
   });
 
   it('trae el corte, la optimización, la validación (base y costos x2), la escalera y la aprobación', () => {

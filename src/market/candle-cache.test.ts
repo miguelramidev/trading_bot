@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseCandlesSyncArgs } from '../commands/candles-sync-args.js';
 import { INTERVAL_MS, type SeriesKey } from '../exchange/types.js';
 import { makeCandle, makeCandles } from '../../tests/helpers/fake-exchange.js';
 import {
@@ -303,7 +304,49 @@ describe('loadCandles', () => {
     expect(missing.key).toEqual(key);
     expect(missing.message).toContain('SOLUSDT 1h');
     expect(missing.message).toContain('2025-12-01T02:00:00.000Z');
-    expect(missing.message).toContain('candles:sync');
+    expect(missing.message).toContain('pnpm candles:sync --symbol SOLUSDT --interval 1h --from 2025-12-01');
+  });
+
+  it('el comando del mensaje incluye la temporalidad diaria y el día del primer faltante', () => {
+    const cache = openCandleCache(':memory:');
+    const day = 24 * H;
+    const error = (() => {
+      try {
+        loadCandles(cache, 'SOLUSDT', '1d', T0 + 2 * day, T0 + 4 * day - 1);
+      } catch (e) {
+        return e as MissingCandlesError;
+      }
+      return undefined;
+    })();
+    expect(error?.message).toContain('pnpm candles:sync --symbol SOLUSDT --interval 1d --from 2025-12-03');
+  });
+
+  it('el --from del mensaje es el día del primer faltante: al principio, en el medio y al final del rango, y el comando es válido', () => {
+    const day = 24 * H;
+    const cases: { name: string; stored: number[]; from: string }[] = [
+      { name: 'al principio', stored: [2, 3, 4], from: '2025-12-01' },
+      { name: 'en el medio', stored: [0, 1, 4], from: '2025-12-03' },
+      { name: 'al final', stored: [0, 1, 2], from: '2025-12-04' },
+    ];
+    for (const c of cases) {
+      const cache = openCandleCache(':memory:');
+      const k: SeriesKey = { symbol: 'SOLUSDT', interval: '1d' };
+      saveBatch(cache, { candles: c.stored.map((i) => makeCandle(k, T0 + i * day)), gaps: [] });
+      let error: MissingCandlesError | undefined;
+      try {
+        loadCandles(cache, 'SOLUSDT', '1d', T0, T0 + 5 * day - 1);
+      } catch (e) {
+        error = e as MissingCandlesError;
+      }
+      const command = `pnpm candles:sync --symbol SOLUSDT --interval 1d --from ${c.from}`;
+      expect(error?.message, c.name).toMatch(new RegExp(`${command}$`)); // el comando cierra el mensaje
+      // Copiado tal cual (sin "pnpm candles:sync"), lo acepta el parser de argumentos y pide desde ese día.
+      const argv = command.replace('pnpm candles:sync ', '').split(' ');
+      const request = parseCandlesSyncArgs(argv, { symbols: [], intervals: [] }, Date.UTC(2026, 0, 1));
+      expect(request.symbols, c.name).toEqual(['SOLUSDT']);
+      expect(request.intervals, c.name).toEqual(['1d']);
+      expect(request.from, c.name).toBe(Date.parse(`${c.from}T00:00:00Z`));
+    }
   });
 
   it('con la caché vacía falla pidiendo el rango entero', () => {

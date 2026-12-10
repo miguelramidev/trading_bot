@@ -14,17 +14,19 @@ Esta aclaración sale en la consola y en el JSON (`whatItMeasures`).
 
 ## 1. Preparar los datos
 
-Hacen falta velas de 1h y 4h, el funding histórico y los filtros de los pares. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo) y el funding desde `from − 24 h`. Con `--from 2024-12-01`:
+Hacen falta velas de 1h, 4h y 1d, el funding histórico y los filtros de los pares. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo), el funding desde `from − 24 h` y las velas de 1d desde `from − 200 días` (`historyDays` de `src/config/trend.ts`: calentamiento del filtro de tendencia diaria, que necesita 51 días y deja el estado asentado). Con `--from 2024-12-01`:
 
 ```bash
 pnpm candles:sync --from 2024-06-14
+pnpm candles:sync --interval 1d --from 2024-05-15
 pnpm funding:sync --from 2024-11-30
 ```
 
 1. `candles:sync` con `--from` unos 170 días antes de la fecha de inicio del backtest (el uso completo está en `docs/candles.md`).
-2. `funding:sync` con `--from` un día antes. Baja el funding de cada par y, al final, sus filtros (`tickSize`, `stepSize`, `minQty`, `minNotional`) desde `exchangeInfo`.
+2. `candles:sync --interval 1d` con `--from` 200 días antes de la fecha de inicio (las velas diarias no se bajan por defecto).
+3. `funding:sync` con `--from` un día antes. Baja el funding de cada par y, al final, sus filtros (`tickSize`, `stepSize`, `minQty`, `minNotional`) desde `exchangeInfo`.
 
-Los dos usan los pares de `src/config/market.ts` si no pasás `--symbol`. Correrlos de nuevo es seguro: solo bajan lo que falta. El detalle de `funding:sync` está en `docs/candles.md`.
+Los tres usan los pares de `src/config/market.ts` si no pasás `--symbol`. Correrlos de nuevo es seguro: solo bajan lo que falta. El detalle de `funding:sync` está en `docs/candles.md`.
 
 Si falta algo, `pnpm backtest` termina con error y dice qué comando correr y con qué fecha (`MissingCandlesError`, `MissingFundingError` o `MissingFiltersError`).
 
@@ -129,7 +131,7 @@ Se guarda en `data/backtest/<AAAAMMDD-HHmmss>-<strategy>-<symbol>.json` (hora UT
 | `createdAt`, `command` | Cuándo se corrió y los argumentos |
 | `whatItMeasures` | La aclaración de "Qué mide y qué no" |
 | `assumptions` | `filters` por par (con `fetchedAt`), `costs`, `configs` (`grid`, `dca`, `risk`, `regime`, `backtest`) y `fillRules` |
-| `data.<par>` | `historyFrom`, cantidad de velas, `candleGaps` (`1h` y `4h`), `fundingRows`, `fundingGaps` y `fundingMarkFallbacks` |
+| `data.<par>` | `historyFrom`, cantidad de velas (`candles1h`, `candles4h`, `candles1d`), `candleGaps` (`1h`, `4h` y `1d`: un hueco diario deja la tendencia en `ninguna`), `fundingRows`, `fundingGaps` y `fundingMarkFallbacks` |
 | `split`, `optimization`, `validation`, `ladder`, `approval` | Solo en modo estudio. `optimization.chosen` lleva los valores elegidos y `lowSample`; `validation.<estrategia>` lleva `base` y `costsX2`; `approval.<estrategia>` lleva cada condición, `trades` y `pass` |
 | `run` | Solo en modo suelto: la corrida |
 

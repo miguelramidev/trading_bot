@@ -43,9 +43,11 @@ export class MissingCandlesError extends Error {
       .slice(0, 5)
       .map((r) => `${new Date(r.from).toISOString()} a ${new Date(r.to).toISOString()}`)
       .join('; ');
+    const firstMissingDay = new Date(missing[0]?.from ?? 0).toISOString().slice(0, 10);
     const more = missing.length > 5 ? ` (y ${missing.length - 5} rangos más)` : '';
     super(
-      `Faltan velas de ${key.symbol} ${key.interval} en la caché: ${shown}${more}. Corré pnpm candles:sync para descargarlas.`,
+      `Faltan velas de ${key.symbol} ${key.interval} en la caché: ${shown}${more}. Para descargarlas corré: ` +
+        `pnpm candles:sync --symbol ${key.symbol} --interval ${key.interval} --from ${firstMissingDay}`,
     );
     this.name = 'MissingCandlesError';
   }
