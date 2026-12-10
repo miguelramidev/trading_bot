@@ -2,6 +2,7 @@
 
 Una línea por nota, la más nueva arriba. La oficina lee este índice al empezar y abre solo las notas que vienen al caso.
 
+- 2026-12-10 · TB-30 · [TB-30 y TB-31: velas de 1d directas, TP maker en operacion directa](2026-12-10-tb-30-tb-30-y-tb-31-velas-de-1d-directas-tp-maker-en-ope.md)
 - 2026-12-09 · TB-27 · [TB-27/28/29 en paralelo: decisiones y lo que sorprendió](2026-12-09-tb-27-tb-27-28-29-en-paralelo-decisiones-y-lo-que-sorpre.md)
 - 2026-12-09 · TB-26 · [Rumbo de estrategia tras TB-16 y TB-26: Grid en pausa, DCA filtrado, tendencia a mano](2026-12-09-tb-26-rumbo-de-estrategia-tras-tb-16-y-tb-26-grid-en-pau.md)
 - 2026-12-09 · TB-16 · [Backtest TB-16: sin ventaja robusta con $20; la validación ya se usó](2026-12-09-tb-16-backtest-tb-16-sin-ventaja-robusta-con-20-la-valid.md)
