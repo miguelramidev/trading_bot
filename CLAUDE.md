@@ -33,7 +33,7 @@ src/
   market/      velas en memoria, relleno de huecos, caché local de velas para el backtest (`data/candles/`)
   indicators/  funciones puras
   regime/      detector de régimen (lateral, tendencia alcista, tendencia bajista) y filtro de tendencia diaria (Donchian de 50 días sobre velas de 1d)
-  strategies/  grid-neutral (lateral) y dca (tendencia)
+  strategies/  grid-neutral (lateral), dca (tendencia) y breakout (ruptura a favor de la tendencia diaria, operado a mano)
   risk/        tamaño, apalancamiento, reglas de rechazo, límites diarios
   signals/     arma la señal: `advise` (régimen → plan → resumen → reglas de `risk/`, función pura que usan el backtest y, más adelante, el bot en vivo); después, razones, puntaje y bloque "Configurar en Binance"
   notifier/    bot de Telegram (mensajes, botones, comandos)

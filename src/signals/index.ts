@@ -3,7 +3,12 @@ export {
   advise,
   type Advice,
   type AdviseInput,
+  type BotAdviseInput,
+  type BotSignalPlan,
+  type BreakoutAdviseInput,
+  type BreakoutSignalPlan,
   type NoSetupCode,
   type RiskRejectionCode,
+  type SignalPlan,
   type StrategyRejectionCode,
 } from './advise.js';

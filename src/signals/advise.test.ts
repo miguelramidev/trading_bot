@@ -1,17 +1,19 @@
 // Prueba advise (TB-16), la cadena compartida régimen -> plan -> resumen -> riesgo: cada tipo de resultado
 // (none, strategy_rejected, risk_rejected, signal), la pausa por caída de la etapa, que no mute la entrada y que sea determinista.
+// Desde TB-33 también el breakout de tendencia: plan largo y corto, no_setup, rechazos con prefijo y régimen derivado de la tendencia diaria.
 import { describe, expect, it } from 'vitest';
+import { defaultBreakoutConfig } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultRiskConfig } from '../config/risk.js';
-import type { Candle } from '../exchange/types.js';
+import { INTERVAL_MS, type Candle } from '../exchange/types.js';
 import type { Regime, RegimeReading } from '../regime/detector.js';
 import type { RiskState } from '../risk/rules.js';
 import { fourHourSeries, hourlySeries, mirror, solFilters } from '../../tests/fixtures/dca/candles.js';
 import type { DcaBar } from '../strategies/dca/types.js';
 import { countSignals } from '../metrics/signals.js';
 import type { SignalEvent } from '../metrics/types.js';
-import { advise, GRID_PAUSED_REASON, type AdviseInput } from './advise.js';
+import { advise, GRID_PAUSED_REASON, type BotAdviseInput, type BreakoutAdviseInput } from './advise.js';
 
 const NOW = Date.UTC(2024, 0, 13, 12, 0, 0);
 
@@ -50,7 +52,7 @@ const enabledGrid = { ...defaultGridConfig, enabled: true };
 
 const okRisk: RiskState = { openBots: 0, closedResults: [], stageStartCapital: 200, currentCapital: 200, paused: false, now: NOW };
 
-function gridInput(overrides: Partial<AdviseInput> = {}): AdviseInput {
+function gridInput(overrides: Partial<BotAdviseInput> = {}): BotAdviseInput {
   return {
     strategy: 'grid',
     candles1h: [],
@@ -66,7 +68,7 @@ function gridInput(overrides: Partial<AdviseInput> = {}): AdviseInput {
   };
 }
 
-function dcaInput(side: 'long' | 'short' = 'long', overrides: Partial<AdviseInput> = {}): AdviseInput {
+function dcaInput(side: 'long' | 'short' = 'long', overrides: Partial<BotAdviseInput> = {}): BotAdviseInput {
   const long = side === 'long';
   const h1 = hourlySeries({ pullbackBars: 6 });
   const h4 = fourHourSeries();
@@ -316,5 +318,218 @@ describe('advise: pureza', () => {
     const withoutLast = { ...base, candles1h: base.candles1h.slice(0, -1) };
     // sin la vela de confirmación el resultado ya no es la misma señal
     expect(advise(withoutLast)).not.toEqual(advise(base));
+  });
+});
+
+// --- Breakout de tendencia (TB-33) ---
+
+/** Velas de la temporalidad: 100 tranquilas (rango 99-101, ATR 2) y la última, que pisa `last` (por defecto cierra en 101,5, arriba del canal). */
+function breakoutCandles(interval: '4h' | '1d', last: Partial<Candle> = {}): Candle[] {
+  const ms = INTERVAL_MS[interval];
+  const t0 = Date.UTC(2024, 0, 1);
+  const make = (i: number, values: Pick<Candle, 'open' | 'high' | 'low' | 'close'>): Candle => ({
+    symbol: 'SOLUSDT',
+    interval,
+    openTime: t0 + i * ms,
+    closeTime: t0 + (i + 1) * ms - 1,
+    volume: 1000,
+    quoteVolume: 150000,
+    trades: 100,
+    ...values,
+  });
+  const candles = Array.from({ length: 100 }, (_, i) => make(i, { open: 100, high: 101, low: 99, close: 100 }));
+  candles.push({ ...make(100, { open: 101, high: 102, low: 100, close: 101.5 }), ...last });
+  return candles;
+}
+
+/** T de las pruebas del breakout: el cierre de la última vela (la 101, que abre en el día 1 + 100 velas). */
+const CLOSE_4H = Date.UTC(2024, 0, 1) + 101 * INTERVAL_MS['4h'];
+const CLOSE_1D = Date.UTC(2024, 0, 1) + 101 * INTERVAL_MS['1d'];
+const breakoutRisk: RiskState = { ...okRisk, stageStartCapital: 50, currentCapital: 50, now: CLOSE_4H };
+
+function breakoutInput(overrides: Partial<BreakoutAdviseInput> = {}): BreakoutAdviseInput {
+  return {
+    strategy: 'breakout',
+    candles4h: breakoutCandles('4h'),
+    candles1d: breakoutCandles('1d'),
+    dailyTrend: 'alcista',
+    fundingRate: 0.0001,
+    filters: solFilters,
+    capital: 50,
+    riskState: { ...breakoutRisk, now: overrides.configs?.breakout.timeframe === '1d' ? CLOSE_1D : CLOSE_4H },
+    configs: { grid: defaultGridConfig, breakout: defaultBreakoutConfig, risk: defaultRiskConfig },
+    ...overrides,
+  };
+}
+
+const shortCandles4h = () => breakoutCandles('4h', { open: 99, high: 100, low: 98, close: 98.5 });
+
+describe('advise: breakout', () => {
+  it('largo: señal con plan kind breakout, límite al cierre y resumen single con el régimen de la tendencia diaria (aunque el 4h sea dudoso)', () => {
+    const advice = advise(breakoutInput());
+    expect(advice.kind).toBe('signal');
+    if (advice.kind !== 'signal') return;
+    expect(advice.plan).toMatchObject({ kind: 'breakout', symbol: 'SOLUSDT', side: 'long', timeframe: '4h', stopPrice: 97.5, takeProfitPrice: 109.5 });
+    expect(advice.plan.entry.price).toBe(101.5);
+    expect(advice.summary).toMatchObject({ strategy: 'single', hasStop: true, regime: 'tendencia_alcista', capital: 50, fundingRate: 0.0001 });
+  });
+
+  it('corto: espejo del largo, con régimen tendencia_bajista', () => {
+    const advice = advise(breakoutInput({ candles4h: shortCandles4h(), dailyTrend: 'bajista' }));
+    expect(advice.kind).toBe('signal');
+    if (advice.kind !== 'signal') return;
+    expect(advice.plan).toMatchObject({ kind: 'breakout', side: 'short', stopPrice: 102.5, takeProfitPrice: 90.5 });
+    expect(advice.summary.regime).toBe('tendencia_bajista');
+  });
+
+  it('el vencimiento sale del cierre de la última vela (4h)', () => {
+    const advice = advise(breakoutInput());
+    const lastClose = Date.UTC(2024, 0, 1) + 101 * INTERVAL_MS['4h'];
+    expect(advice.kind === 'signal' && advice.plan.entry.validUntil).toBe(lastClose + INTERVAL_MS['4h']);
+  });
+
+  it('con timeframe 1d usa candles1d (y no candles4h)', () => {
+    const configs = { grid: defaultGridConfig, breakout: { ...defaultBreakoutConfig, timeframe: '1d' as const }, risk: defaultRiskConfig };
+    const advice = advise(breakoutInput({ configs, candles4h: [] }));
+    expect(advice.kind).toBe('signal');
+    expect(advice.kind === 'signal' && advice.plan).toMatchObject({ timeframe: '1d' });
+    // con 1d vacías no hay setup aunque haya velas de 4h
+    expect(advise(breakoutInput({ configs, candles1d: [] }))).toEqual({ kind: 'none', code: 'insufficient_candles' });
+  });
+
+  it('no_setup: pocas velas, tendencia ninguna, sin ruptura y ruptura contra la tendencia', () => {
+    expect(advise(breakoutInput({ candles4h: breakoutCandles('4h').slice(-50) }))).toEqual({ kind: 'none', code: 'insufficient_candles' });
+    expect(advise(breakoutInput({ dailyTrend: 'ninguna' }))).toEqual({ kind: 'none', code: 'no_daily_trend' });
+    expect(advise(breakoutInput({ candles4h: breakoutCandles('4h', { close: 100.5, high: 101, low: 100 }) }))).toEqual({ kind: 'none', code: 'no_breakout' });
+    expect(advise(breakoutInput({ dailyTrend: 'bajista' }))).toEqual({ kind: 'none', code: 'no_breakout' });
+  });
+
+  it('sin_datos en la tendencia diaria: none/daily_trend_no_data con motivo', () => {
+    const advice = advise(breakoutInput({ dailyTrend: 'sin_datos' }));
+    expect(advice).toMatchObject({ kind: 'none', code: 'daily_trend_no_data' });
+    expect(advice.kind === 'none' && advice.reason).toMatch(/tendencia diaria/);
+  });
+
+  it('rechazos de la estrategia con prefijo breakout: velas inválidas, config incoherente y tamaño de posición', () => {
+    const nan = breakoutCandles('4h').map((c, i, all) => (i === all.length - 1 ? { ...c, close: Number.NaN } : c));
+    expect(advise(breakoutInput({ candles4h: nan }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
+    const configs = { grid: defaultGridConfig, breakout: { ...defaultBreakoutConfig, rewardRiskTarget: 1.5 }, risk: defaultRiskConfig };
+    expect(advise(breakoutInput({ configs }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_config' });
+    const small = advise(breakoutInput({ capital: 5 }));
+    expect(small).toMatchObject({ kind: 'strategy_rejected' });
+    expect(small.kind === 'strategy_rejected' && small.code.startsWith('breakout:')).toBe(true);
+    expect(small.kind === 'strategy_rejected' && small.reason.length).toBeGreaterThan(10);
+  });
+
+  it('rechazos de risk/ con prefijo risk: y pausa solo con stage_drawdown', () => {
+    expect(advise(breakoutInput({ riskState: { ...breakoutRisk, openBots: 1 } }))).toMatchObject({ kind: 'risk_rejected', code: 'risk:max_open_bots' });
+    const drawdown = advise(breakoutInput({ riskState: { ...breakoutRisk, currentCapital: 50 * (1 - defaultRiskConfig.stageDrawdownPause) } }));
+    expect(drawdown).toMatchObject({ kind: 'risk_rejected', code: 'risk:stage_drawdown', pause: true });
+    expect(advise(breakoutInput({ riskState: { ...breakoutRisk, paused: true } }))).not.toHaveProperty('pause');
+  });
+
+  it('rechaza por risk/ con la comisión maker de grid: costos que se comen la ganancia esperada (cost_to_profit)', () => {
+    const configs = { grid: { ...defaultGridConfig, makerFeeRate: 0.01 }, breakout: defaultBreakoutConfig, risk: { ...defaultRiskConfig, takerFeeRate: 0.01 } };
+    expect(advise(breakoutInput({ configs }))).toMatchObject({ kind: 'risk_rejected', code: 'risk:cost_to_profit' });
+  });
+
+  it('es pura: no muta la entrada y la misma entrada da el mismo resultado', () => {
+    const input = breakoutInput();
+    const snapshot = structuredClone(input);
+    const first = advise(input);
+    expect(input).toEqual(snapshot);
+    expect(advise(input)).toEqual(first);
+  });
+
+  it('los planes de Grid y DCA llevan su kind y siguen siendo los de siempre', () => {
+    const grid = advise(gridInput());
+    expect(grid.kind === 'signal' && grid.plan).toMatchObject({ kind: 'grid', lowerPrice: 148, upperPrice: 152 });
+    const dca = advise(dcaInput('long'));
+    expect(dca.kind === 'signal' && dca.plan).toMatchObject({ kind: 'dca', side: 'long' });
+  });
+});
+
+// --- Breakout: casos extra del tester (TB-33, parte 2) ---
+
+describe('advise: breakout (casos extra)', () => {
+  it('decidedAt es el cierre de la última vela cerrada (4h): apertura + 4h, nunca la vela en curso', () => {
+    const advice = advise(breakoutInput());
+    // la última vela abre el día 1 + 100 × 4h; cierra 4h después
+    const expected = Date.UTC(2024, 0, 1) + 101 * INTERVAL_MS['4h'];
+    expect(advice.kind === 'signal' && advice.plan.decidedAt).toBe(expected);
+  });
+
+  it('decidedAt con timeframe 1d es apertura de la última vela diaria + 1 día, y validUntil suma las velas de vigencia en días', () => {
+    const configs = { grid: defaultGridConfig, breakout: { ...defaultBreakoutConfig, timeframe: '1d' as const }, risk: defaultRiskConfig };
+    const advice = advise(breakoutInput({ configs }));
+    const expected = Date.UTC(2024, 0, 1) + 101 * 86_400_000;
+    expect(advice.kind === 'signal' && advice.plan.decidedAt).toBe(expected);
+    expect(advice.kind === 'signal' && advice.plan.entry.validUntil).toBe(expected + defaultBreakoutConfig.entryValidityCandles * 86_400_000);
+  });
+
+  it('rechaza velas con un hueco en la serie (no se adivina T): breakout:invalid_candles', () => {
+    const candles = breakoutCandles('4h');
+    const first = candles[0]!;
+    candles.unshift({ ...first, openTime: first.openTime - INTERVAL_MS['4h'], closeTime: first.closeTime - INTERVAL_MS['4h'] });
+    candles.splice(50, 1); // sigue habiendo suficientes velas, pero con un hueco
+    expect(advise(breakoutInput({ candles4h: candles }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
+  });
+
+  it('la comisión maker de grid cuenta por sí sola: con maker alto y taker por defecto rechaza; con la maker por defecto, no', () => {
+    const base = { breakout: defaultBreakoutConfig, risk: defaultRiskConfig };
+    expect(advise(breakoutInput({ configs: { ...base, grid: { ...defaultGridConfig, makerFeeRate: 0.05 } } }))).toMatchObject({ kind: 'risk_rejected', code: 'risk:cost_to_profit' });
+    expect(advise(breakoutInput({ configs: { ...base, grid: defaultGridConfig } })).kind).toBe('signal');
+  });
+
+  it('con la bot en pausa rechaza con risk:paused y sin la marca pause', () => {
+    const advice = advise(breakoutInput({ riskState: { ...breakoutRisk, stageStartCapital: 50, currentCapital: 50, paused: true } }));
+    expect(advice).toMatchObject({ kind: 'risk_rejected', code: 'risk:paused' });
+    expect(advice).not.toHaveProperty('pause');
+  });
+
+  it('sin_datos no llama al plan aunque las velas sean inválidas', () => {
+    const nan = breakoutCandles('4h').map((c, i, all) => (i === all.length - 1 ? { ...c, close: Number.NaN } : c));
+    expect(advise(breakoutInput({ dailyTrend: 'sin_datos', candles4h: nan }))).toMatchObject({ kind: 'none', code: 'daily_trend_no_data' });
+  });
+
+  it('T en el medio de la última vela de 4h (la vela está en curso): breakout:invalid_candles', () => {
+    const riskState = { ...breakoutRisk, now: CLOSE_4H - 3 * INTERVAL_MS['1h'] };
+    expect(advise(breakoutInput({ riskState }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
+  });
+
+  it('T mucho después del cierre de la última vela (velas viejas): breakout:invalid_candles', () => {
+    const riskState = { ...breakoutRisk, now: CLOSE_4H + 3 * 86_400_000 };
+    expect(advise(breakoutInput({ riskState }))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
+  });
+
+  describe('borde de T (now) respecto del cierre de la última vela', () => {
+    const configs1d = { grid: defaultGridConfig, breakout: { ...defaultBreakoutConfig, timeframe: '1d' as const }, risk: defaultRiskConfig };
+    const cases = [
+      { name: '4h', close: CLOSE_4H, ms: INTERVAL_MS['4h'], configs: undefined },
+      { name: '1d', close: CLOSE_1D, ms: INTERVAL_MS['1d'], configs: configs1d },
+    ];
+
+    for (const { name, close, ms, configs } of cases) {
+      const input = (now: Date | number) => breakoutInput({ ...(configs ? { configs } : {}), riskState: { ...breakoutRisk, now } });
+
+      it(`${name}: now exactamente igual al cierre da señal`, () => {
+        expect(advise(input(close)).kind).toBe('signal');
+      });
+
+      it(`${name}: now 1 ms antes del cierre da breakout:invalid_candles`, () => {
+        expect(advise(input(close - 1))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
+      });
+
+      it(`${name}: now una vela entera después del cierre da breakout:invalid_candles`, () => {
+        expect(advise(input(close + ms))).toMatchObject({ kind: 'strategy_rejected', code: 'breakout:invalid_candles' });
+      });
+
+      it(`${name}: now como Date y como number dan lo mismo`, () => {
+        const asNumber = advise(input(close));
+        expect(advise(input(new Date(close)))).toEqual(asNumber);
+        expect(asNumber.kind).toBe('signal');
+        expect(advise(input(new Date(close - 1)))).toEqual(advise(input(close - 1)));
+      });
+    }
   });
 });

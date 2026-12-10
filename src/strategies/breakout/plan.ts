@@ -6,7 +6,7 @@ import { INTERVAL_MS } from '../../exchange/types.js';
 import { atr } from '../../indicators/atr.js';
 import { at } from '../../indicators/guards.js';
 import { calculatePositionSize, type Side } from '../../risk/position-size.js';
-import { snap } from '../dca/round.js';
+import { snap } from '../round.js';
 import type { BreakoutBar, BreakoutInput, BreakoutPlan, BreakoutResult, BreakoutTimeframe } from './types.js';
 
 /** Primer problema de la serie: valores no finitos, vela incoherente, separación distinta de la temporalidad o última vela que no cierra en `decidedAt`. */

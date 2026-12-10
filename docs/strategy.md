@@ -8,8 +8,9 @@ El bot no inventa operaciones: detecta en qué **régimen** está el mercado y, 
 | Tendencia alcista | Futures DCA **long** | TB-7 |
 | Tendencia bajista | Futures DCA **short** | TB-7 |
 | Dudoso | Nada: no se emiten señales | — |
+| Tendencia diaria alcista o bajista (no depende del régimen de 4h) | Breakout de tendencia: orden límite que el CEO pone a mano, sin bots de Binance | TB-33 |
 
-Se descartó operar futuros a mano y los grids long y short.
+Se descartaron los grids long y short. Operar futuros a mano se descartó al inicio del proyecto; TB-26 decidió reabrirlo y TB-33 lo implementa como estrategia aparte (sección "Breakout de tendencia"): el bot arma la señal y el CEO pone las órdenes a mano. El bot sigue sin operar.
 
 ## 1. Detector de régimen (TB-23)
 
@@ -99,6 +100,43 @@ El Grid está **pausado por configuración**: el bot no emite señales de Grid. 
 
 **Pendiente de confirmar en la app de Binance:** cuántos decimales acepta cada campo, si el TP es % de precio, si el Stop Loss % se mide desde la base, el mínimo por orden y cómo redondea el stop.
 
+## Breakout de tendencia (TB-33)
+
+Estrategia directa, sin bots de Binance: el bot arma la señal y el **CEO pone las órdenes a mano** (el bot nunca opera). Función pura `planBreakout` (`src/strategies/breakout/`); parámetros en `src/config/breakout.ts`. Cambiar cualquiera es una variante del protocolo de validación.
+
+**Regla** (velas cerradas de la temporalidad, 4h por defecto o 1d; el canal son las 20 velas anteriores a la última, sin incluirla):
+
+- **Largo** si la tendencia diaria es `alcista` y el cierre de la última vela es **mayor** que el máximo del canal. **Corto** si es `bajista` y el cierre es **menor** que el mínimo. Un cierre igual no rompe. Con tendencia diaria `ninguna` (`no_daily_trend`; si todavía no hay lectura de la tendencia diaria, `sin_datos`, `advise` devuelve `none/daily_trend_no_data`), o sin ruptura o ruptura contra la tendencia (`no_breakout`), no hay señal. No depende del régimen de 4h: el régimen que ve `risk/` sale de la tendencia diaria, así un 4h `dudoso` no rechaza el breakout.
+- Cada vela cerrada más allá del canal es un setup: si sigue rota en la vela siguiente y no hay nada abierto, vuelve a dar señal.
+- Hacen falta 101 velas (ventana fija de `max(canal, calentamiento del ATR) + 1`; el ATR no depende de cuánta historia llegue). Con menos, `insufficient_candles`.
+
+**Salida:** stop a 2 ATR(14) de la entrada y take profit fijo a **2R** (el doble de la distancia al stop). Ambos al `tickSize` hacia afuera, así el R:R en precios queda mayor o igual que 2 después de redondear. La cantidad la calcula `risk/` (riesgo 2% del capital, apalancamiento el mínimo necesario).
+
+**Entrada límite con vencimiento:** orden límite al cierre de la vela de la señal (nunca peor que el cierre). Vale **una vela** de la temporalidad (`entryValidityCandles`): 4 horas a 4h, 24 horas a 1d. Si no se llenó, se cancela. Si antes de llenarse el precio cruza el stop, también se cancela; y en el backtest, si la vela abre del otro lado del stop, la orden se cancela (decisión del CEO).
+
+**Ejemplo (SOLUSDT, 4h, capital $50, ilustrativo):**
+
+```
+🟢 LONG SOLUSDT · Breakout de tendencia (4h)
+Tendencia diaria: alcista (canal de 50 días)
+Ruptura: cerró en 151,59, arriba del máximo de 20 velas (149,80)
+
+Configurar en Binance (Futuros USDⓈ-M, margen AISLADO)
+1. Apalancamiento: 1x
+2. Orden LÍMITE de compra: precio 151,59 · cantidad 0,14 SOL (≈ 21,22 USDT)
+   Vence: 17:00 (hora de Asunción). Si no se llenó, cancelala.
+3. Stop loss: STOP MARKET, disparo 144,95 (−4,38%), reduce-only, por último precio (Last)
+4. Take profit: orden LÍMITE de venta reduce-only en 164,87 (+8,76%), apenas se llene la entrada
+
+Pérdida si toca el stop: ≈ 0,96 USDT (presupuesto 2% de 50) · R:R 2,0
+Liquidación estimada: — (1x)
+Si antes de llenarse el precio cruza 144,95, cancelá la orden.
+```
+
+Para que el resultado real se parezca al backtest: el TP tiene que ser una orden **límite reduce-only** (el TP/SL adjunto del formulario sale a mercado, taker, y paga 0,03% más del notional) y el stop se dispara por **último precio (Last)**, no por Mark. El backtest usa maker en el TP y el último precio.
+
+**Una sola operación a la vez:** la orden pendiente y la posición abierta ocupan el único lugar (sección 5). El mensaje de Telegram lo arma el notificador en otro ticket; el plan ya trae todos los campos. El backtest del breakout es TB-34.
+
 ## 4. La señal
 
 Cada señal que sale por Telegram lleva:
@@ -107,11 +145,12 @@ Cada señal que sale por Telegram lleva:
 - **Por qué sí** (✅), **precauciones** (⚠️) y **por qué no** (❌), con una frase en español cada una, y un puntaje de confianza de 0 a 100. Ninguna señal sale sin al menos 3 razones a favor y la lista de riesgos.
 - Pérdida máxima en USDT si toca el stop.
 - Bloque **"Configurar en Binance"** con los campos en el mismo orden que la app, listo para copiar.
+- **Señal directa (breakout, TB-33):** en vez de un bot, el bloque lleva las órdenes sueltas: apalancamiento, orden **límite** de entrada con precio, cantidad y hora de vencimiento (en `America/Asuncion`), stop loss `STOP MARKET` reduce-only por último precio, take profit como orden **límite** reduce-only, la pérdida si toca el stop, el R:R, la liquidación y el aviso de cancelar la entrada si el precio cruza el stop antes de llenarse.
 - Botones "Lo abrí" / "Lo ignoré" para el registro.
 
 ## 5. Seguimiento
 
-Binance no tiene una API pública para crear ni leer los Futures Grid y Futures DCA, así que el CEO avisa cuando abre o cierra uno (`/abierto`, `/cerrado` en Telegram). El bot vigila el régimen de cada bot abierto y avisa cuando conviene cerrarlo. Un solo bot abierto a la vez mientras el capital sea menor a $50.
+Binance no tiene una API pública para crear ni leer los Futures Grid y Futures DCA, así que el CEO avisa cuando abre o cierra uno (`/abierto`, `/cerrado` en Telegram). El bot vigila el régimen de cada bot abierto y avisa cuando conviene cerrarlo. Un solo bot abierto a la vez mientras el capital sea menor a $50. Una operación directa del breakout también ocupa ese único lugar, desde que se pone la orden de entrada (pendiente o llena) hasta que se cierra o vence.
 
 ## 6. Cómo se aprueba una estrategia
 

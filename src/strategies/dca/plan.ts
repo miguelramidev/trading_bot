@@ -9,7 +9,7 @@ import type { SymbolFilters } from '../../exchange/types.js';
 import { calculatePositionSize, type Side } from '../../risk/position-size.js';
 import { detectPullback, type PullbackEntry } from './entry.js';
 import { armDcaOrders, dcaLevels, dcaStopPrice, dcaTakeProfitPrice } from './levels.js';
-import { clean, snap } from './round.js';
+import { clean, snap } from '../round.js';
 import { computeStop, type StopLevels } from './stop.js';
 import { candlesProblem } from './validate.js';
 import type { DailyTrendReading, DcaContext, DcaInput, DcaOrder, DcaPlan, DcaRejectionCode, DcaResult } from './types.js';
