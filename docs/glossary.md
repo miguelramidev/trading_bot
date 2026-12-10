@@ -7,9 +7,11 @@ Los términos del proyecto con su significado exacto, y las palabras que no se u
 | **serie** | Un par con una temporalidad, por ejemplo SOLUSDT 1h. | stream, feed, mercado (para una sola combinación par + temporalidad) |
 | **caché de velas** | El archivo SQLite local (`data/candles/candles.db`) con el histórico de velas cerradas que lee el backtest; también guarda el funding histórico y los filtros de los pares. Se llena con `pnpm candles:sync` (velas) y `pnpm funding:sync` (funding y filtros). No es la base del bot en Neon. | base de velas, base de datos (para este archivo) |
 | **vela cerrada** | Una vela que ya terminó. En el websocket, la que llega con `k.x === true`. En REST, la que terminó según la hora del servidor de Binance, con margen. Es la única que usan los indicadores y las estrategias. | vela final, vela completa |
-| **operación** | En métricas, un bot desde que se abre hasta que se cierra (un Grid o una ronda de DCA), con su resultado neto. | trade, orden (para el bot entero) |
+| **operación** | En métricas, un bot o una operación directa desde que se abre hasta que se cierra (un Grid, una ronda de DCA o un breakout de tendencia), con su resultado neto. | trade, orden (para el bot entero) |
+| **operación directa** | Una operación que el CEO pone a mano en Binance Futures, sin bot del exchange: una orden límite de entrada, un stop y un take profit, con una sola posición abierta. El backtest la simula con `src/backtest/direct-sim.ts`. | trade manual, posición manual |
+| **breakout de tendencia** | La estrategia de operación directa de TB-33: el cierre rompe el canal Donchian de 20 velas (4h o 1d) a favor de la tendencia diaria de 50 días; entrada límite al cierre, stop a 2 ATR y take profit a 2R. Vive en `src/strategies/breakout/`. | ruptura, breakout (a secas) |
 | **tramo de optimización** | El 70% más viejo del período del backtest, donde se eligen los parámetros. | |
 | **tramo de validación** | El 30% más nuevo del período del backtest, que se mira una sola vez con los parámetros ya elegidos. | |
-| **corrida fija** | Backtest con $20 constantes, sin pausa por drawdown. | |
-| **corrida escalera** | Backtest con la escalera de metas ($20 → $25 → $50, con el depósito de $15), informativo. | |
+| **corrida fija** | Backtest con $50 constantes, sin pausa por drawdown. | |
+| **corrida escalera** | Backtest con la escalera de metas ($50 → $75 → $100, pausa a $35), informativo. | |
 | **señal emitida** | Evaluación con setup, la tome o la rechace la estrategia o `risk/`. Lo que no tiene setup no cuenta. | |
