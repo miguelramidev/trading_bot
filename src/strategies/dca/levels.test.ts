@@ -110,6 +110,7 @@ describe('levels.ts coincide con un plan real de buildDcaPlan', () => {
     const result = buildDcaPlan(
       {
         regime: long ? 'tendencia_alcista' : 'tendencia_bajista',
+        dailyTrend: long ? 'alcista' : 'bajista',
         candles1h: long ? h1 : mirror(h1),
         candles4h: long ? h4 : mirror(h4),
         capital: 200,

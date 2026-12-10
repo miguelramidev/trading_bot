@@ -19,7 +19,7 @@ export type { BacktestData, DataRequest, RawSymbolData, SymbolData } from './dat
 export { runBacktest } from './engine.js';
 export type { BacktestTrade, PlanStats, RunEndReason, RunResult, RunSpec } from './engine.js';
 export { choosePlateau, costsOf, runSingle, runStudy, splitPeriod } from './study.js';
-export type { Approval, DcaDetail, GridDetail, OptimizationRow, Period, PlateauChoice, RunSummary, StudyConfigs, StudyRequest, StudyResult, StudyStrategy } from './study.js';
+export type { Approval, DcaDetail, GridDetail, OptimizationRow, Period, PlateauChoice, RunSummary, SingleRun, StudyConfigs, StudyRequest, StudyResult, StudyStrategy } from './study.js';
 export { FILL_RULES, NOT_CONCLUSIVE, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson } from './report.js';
 export type { JsonReport, Protocol, ReportMeta } from './report.js';
 export { countVariants, parseVariantLines, variantLine, variantRecordOf } from './variants.js';

@@ -24,7 +24,7 @@ Para no saltar de un régimen a otro con cada vela, un cambio se confirma recié
 
 ### Filtro de tendencia diaria (TB-30)
 
-Aparte del régimen de 4h, hay una lectura de **tendencia diaria** por par: `alcista`, `bajista` o `ninguna`. Es la base de la estrategia de tendencia y del DCA ajustado (TB-32, TB-33): la tendencia diaria es la única familia con evidencia académica sólida (`docs/research/TB-26-estrategias-capital-chico.md`). Todavía no cambia ninguna señal por sí sola.
+Aparte del régimen de 4h, hay una lectura de **tendencia diaria** por par: `alcista`, `bajista` o `ninguna`. Es la base de la estrategia de tendencia y del DCA ajustado (TB-32, TB-33): la tendencia diaria es la única familia con evidencia académica sólida (`docs/research/TB-26-estrategias-capital-chico.md`). Lo usa el DCA (TB-32, sección 3); el Grid no lo mira.
 
 **Método: canal Donchian de 50 días** (`donchianPeriod` en `src/config/trend.ts`; solo esta variante, otra contaría como variante del protocolo de TB-29). Se calcula con velas de **1d cerradas** (día UTC, de 00:00 a 00:00; las baja `pnpm candles:sync --interval 1d`).
 
@@ -69,7 +69,7 @@ El Grid está **pausado por configuración**: el bot no emite señales de Grid. 
 
 ## 3. Futures DCA (tendencia, TB-7)
 
-**Cuándo:** régimen de tendencia confirmado, y solo **a favor**: long en alcista, short en bajista. Con lateral o dudoso no hay plan.
+**Cuándo:** régimen de tendencia confirmado de 4h, y solo **a favor**: long en alcista, short en bajista. Con lateral o dudoso no hay plan. Además (TB-32), **la tendencia diaria tiene que acompañar** (filtro Donchian de 50 días, ver sección 1): el long entra solo con tendencia diaria `alcista` y el short solo con `bajista`. Con la tendencia diaria en contra (`daily_trend_against`), sin ruptura (`daily_trend_none`) o sin lectura válida (`daily_trend_no_data`: sin días cerrados o el canal sin completar) no hay plan: es un "sin setup" con su motivo, no cuenta como señal ni como rechazo de `risk/`. El filtro se mira con el retroceso ya encontrado (así el "sin setup" cuenta setups que la tendencia diaria frenó). La lectura se toma en el último día UTC **cerrado** al momento de la decisión (a las 00:00 UTC exactas cuenta el día que acaba de cerrar; el día en curso nunca). Por qué: la tendencia diaria es la familia con evidencia sólida (`docs/research/TB-26-estrategias-capital-chico.md`) y el DCA a favor de la tendencia de 4h sin ella se ejecutaba también en tendencias cortas que se agotan.
 
 **Entrada:** se arranca en un retroceso, nunca en cualquier momento. En velas de **1h** cerradas (parámetros en `src/config/dca.ts`):
 
@@ -79,12 +79,13 @@ El Grid está **pausado por configuración**: el bot no emite señales de Grid. 
 
 **Parámetros que arma (protección obligatoria):**
 
-- **Órdenes DCA dinámicas:** de 2 a 5 después de la base. Se elige la mayor cantidad que cumpla a la vez los mínimos del par en cada orden, el peor caso y la distancia al stop.
+- **Órdenes DCA dinámicas (TB-32):** de **1 a 2** después de la base (`minDcaOrders` 1, `maxDcaOrders` 2; antes eran de 2 a 5). Se elige la mayor cantidad que cumpla a la vez los mínimos del par en cada orden, el peor caso y la distancia al stop. Con capital chico las órdenes de más solo agregan riesgo y comisiones (TB-26). **El mínimo de 1 es de Binance, confirmado por el CEO en la app:** el bot Futures DCA no acepta 0 órdenes DCA (si se pone 0, la app lo cambia a 1), así que no existe un plan de solo base + stop + TP.
 - **Separación:** la orden k queda a k ATR(14) de 1h de la entrada (Price Deviation Multiplier 1), no a porcentajes fijos.
 - **Margen:** la DCA 1 vale 1,5 × la base y cada siguiente, 1,5 × la anterior. El multiplicador va sobre el **margen en USDT**, como lo hace Binance. Tope duro 1,5: **nunca 2x**, eso es martingala.
 - **Stop loss obligatorio:** el más lejano entre la EMA50 de 4h y el mínimo (long) o máximo (short) de las últimas 10 velas de 4h. Se rechaza si queda a menos de (última orden + 0,5 ATR) de la entrada, porque esa orden no se llenaría antes del stop. Se carga en Binance como **% desde la base**.
+  - **Stop mínimo a 3% (TB-32, `minStopDistancePct`):** si ese stop queda a menos de 3% de la entrada, se **aleja** hasta 3% (nunca se acerca uno que ya está más lejos). El riesgo sigue en 2% del capital, así que la posición sale más chica; con el stop cerca, comisiones y deslizamiento pesan demasiado sobre el riesgo (a 3% los costos de ida y vuelta quedan en ~7% del riesgo o menos, TB-26). El 3% se mide **desde la entrada** (el precio de referencia de la base, no desde el promedio). Con órdenes DCA llenas el precio promedio baja y el stop queda más cerca de él, y las comisiones de entrada y salida de las órdenes de más pesan sobre el mismo riesgo: el ~7% de costos sobre el riesgo vale con una sola orden llena y **sube cuando se llenan más** (por eso se prueban 1 y 2 órdenes). Si con la posición más chica no se cumplen los mínimos del par (`min_notional`, `min_qty`), se rechaza como siempre y el rechazo queda contado.
 - **Take profit: 1,5% sobre el precio promedio**, no un precio fijo: cada orden que se llena mejora el promedio y acerca el objetivo. El definitivo sale del backtest (comparar 1%, 1,5%, 2% y 3%). Que el TP se mida sobre el precio promedio sale de la fórmula oficial de Binance y falta verlo en la pantalla de la app.
-  - Pendiente de confirmar en la app: si el TP sale como orden límite (maker). Hasta entonces `risk/` cuenta su comisión como taker.
+  - **El TP se sigue contando con comisión taker en el DCA (TB-32).** TB-26 recomienda salir con órdenes límite (maker) para bajar costos, pero en el bot DCA de Binance el TP lo ejecuta el propio bot y no se puede asegurar que sea maker: esa mejora **no aplica al bot DCA**. Es distinta del simulador directo de TB-31 (operaciones sin bots de Binance), que sí usa maker. Si algún día se confirma en la app que el TP sale como límite, se revisa.
   - Ojo: % de precio no es % de ROI. El ROI depende del apalancamiento de cada plan: con 2x, un 1,5% de precio es ~3% de ROI (con 5x, ~7,5%).
 - **Apalancamiento:** el mínimo necesario, hasta 5x (ver TB-11 en `docs/risk-and-goals.md`).
 - **Peor caso** (todas las órdenes llenas y toca el stop, con comisiones): ≤ 5% del capital. Se calcula con lo que arma Binance desde los campos que se cargan (márgenes redondeados a 2 decimales, cantidades truncadas al `stepSize`). La base a mercado y el stop se cuentan con deslizamiento de 0,05% en contra (`slippageRate`). Cada orden tiene que cumplir `minQty` y `minNotional` del par. Si no hay una cantidad de órdenes que lo cumpla, se rechaza.
@@ -94,7 +95,7 @@ El Grid está **pausado por configuración**: el bot no emite señales de Grid. 
 
 **Recomendar cerrar cuando:** el régimen confirmado pasa a lateral, o a la tendencia contraria al lado (long con bajista, short con alcista), o el ADX(14) de 4h baja de 20. Con régimen dudoso no se cierra por régimen.
 
-**Ejemplo (capital $20, SOLUSDT, long):** entrada 151,59 y stop 147,10 (el crudo es 147,09; el Stop Loss % sale 2,96% hacia adentro). El ATR de 1h es ~0,64. El asesor arma 2 órdenes DCA con apalancamiento 2x, y el peor caso es de ~0,98 USDT con deslizamiento (el tope es 1, el 5% de $20). Con $200 el mismo escenario da 5 órdenes DCA.
+**Ejemplo (capital $20, SOLUSDT, long, tendencia diaria alcista):** entrada 151,59. El stop de la regla es 147,09 (2,97% de la entrada): queda a menos de 3% y se aleja a 3%, o sea Stop Loss % 3% y stop 147,04. El ATR de 1h es ~0,64. El asesor arma 2 órdenes DCA con apalancamiento 2x, y el peor caso es de ~1,00 USDT con deslizamiento (el tope es 1, el 5% de $20). Con $200 el mismo escenario también da 2 órdenes (es el máximo).
 
 **Pendiente de confirmar en la app de Binance:** cuántos decimales acepta cada campo, si el TP es % de precio, si el Stop Loss % se mide desde la base, el mínimo por orden y cómo redondea el stop.
 

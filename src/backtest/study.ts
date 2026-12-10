@@ -80,6 +80,8 @@ export interface RunSummary {
     byStrategySymbol: Record<string, Metrics>;
   };
   signals: SignalSummary;
+  /** Evaluaciones frenadas por la tendencia diaria, por código; no son señales (ver `RunResult.noSetups`). */
+  noSetups: Record<string, number>;
   planStats: PlanStats;
   dcaDetail: DcaDetail;
   gridDetail: GridDetail;
@@ -236,6 +238,7 @@ function summarize(result: RunResult, spec: RunSpec, configs: StudyConfigs): Run
       byStrategySymbol: groupMetrics(result.trades, 'strategy_symbol', opts),
     },
     signals: countSignals(result.signals),
+    noSetups: result.noSetups,
     planStats: result.planStats,
     dcaDetail: dcaDetailOf(result.trades),
     gridDetail: gridDetailOf(result.trades),
@@ -278,24 +281,30 @@ function runOnce(data: BacktestData, request: StudyRequest, configs: StudyConfig
   return summarize(runBacktest(data, spec), spec, configs);
 }
 
+/** Corrida suelta: la corrida con los costos normales y, aparte, la misma con los costos de estrés (×`stressCostMultiplier`). */
+export type SingleRun = RunSummary & { costsX2: RunSummary };
+
 /**
  * Una sola corrida sobre `[from, to)` con la configuración dada (modo `single`): sirve para depurar y para mirar un caso.
- * Los parámetros `--dca-tp` / `--grid-range` ya vienen aplicados en `configs`.
+ * Los parámetros `--dca-tp` / `--dca-orders` / `--grid-range` etc. ya vienen aplicados en `configs`. Corre también con los costos
+ * de estrés (`backtest.stressCostMultiplier`, como la validación del estudio) y los devuelve en `costsX2`.
  */
 export function runSingle(
   data: BacktestData,
   request: StudyRequest,
   configs: StudyConfigs,
   capitalMode: RunSpec['capitalMode'],
-): RunSummary {
-  return runOnce(data, request, configs, {
+): SingleRun {
+  const options: RunOptions = {
     strategies: request.strategies,
     period: { from: request.from, to: request.to },
     capitalMode,
     costs: costsOf(configs),
     dcaTakeProfitPct: configs.dca.takeProfitPct,
     gridRangeCandles: configs.grid.rangeCandles,
-  });
+  };
+  const costsX2 = runOnce(data, request, configs, { ...options, costs: scaleCosts(options.costs, configs.backtest.stressCostMultiplier) });
+  return { ...runOnce(data, request, configs, options), costsX2 };
 }
 
 /** Elige el valor del parámetro: corre cada candidato (fijo, solo la estrategia) y aplica la meseta. */
