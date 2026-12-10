@@ -2,6 +2,7 @@
 // código de rechazo con sus bordes, el orden de las reglas, entrada inválida, los resúmenes de los planes de $20 de
 // cada estrategia y el efecto del deslizamiento en la pérdida del peor caso de los planes.
 import { describe, expect, it } from 'vitest';
+import { defaultDcaConfig } from '../config/dca.js';
 import { defaultRiskConfig, parseRiskConfig, type RiskConfig } from '../config/risk.js';
 import type { SymbolFilters } from '../exchange/types.js';
 import type { HlcBar } from '../indicators/index.js';
@@ -69,6 +70,9 @@ function expectRejected(decision: ReturnType<typeof evaluateSignal>, code: strin
   expect(decision.code).toBe(code);
   expect(decision.reason.length).toBeGreaterThan(10);
 }
+
+/** Los valores de DCA de antes de TB-32 (2 a 5 órdenes, sin stop mínimo): los números a mano de estas pruebas salen de ahí. */
+const LEGACY_DCA_CONFIG = { ...defaultDcaConfig, minDcaOrders: 2, maxDcaOrders: 5, minStopDistancePct: 0 };
 
 describe('evaluateSignal: caso normal', () => {
   it('deja pasar una señal sana con la cuenta en orden', () => {
@@ -564,14 +568,14 @@ describe('summarizeGridPlan y summarizeDcaPlan: planes de $20', () => {
       low: b.low - 4.26,
       close: b.close - 4.26,
     }));
-    const long: DcaInput = { regime: 'tendencia_alcista', candles1h, candles4h: flatFourHourSeries(147.59), capital, filters: solFilters };
+    const long: DcaInput = { regime: 'tendencia_alcista', dailyTrend: 'alcista', candles1h, candles4h: flatFourHourSeries(147.59), capital, filters: solFilters };
     return side === 'long'
       ? long
-      : { ...long, regime: 'tendencia_bajista', candles1h: mirror(candles1h), candles4h: mirror(long.candles4h) };
+      : { ...long, regime: 'tendencia_bajista', dailyTrend: 'bajista', candles1h: mirror(candles1h), candles4h: mirror(long.candles4h) };
   }
 
   function dcaPlan(capital = 20, risk: RiskConfig = defaultRiskConfig, side: 'long' | 'short' = 'long'): DcaPlan {
-    const result = buildDcaPlan(dcaInput(capital, side), undefined, risk);
+    const result = buildDcaPlan(dcaInput(capital, side), LEGACY_DCA_CONFIG, risk);
     if (result.status !== 'plan') throw new Error(`sin plan: ${JSON.stringify(result)}`);
     return result.plan;
   }
@@ -689,6 +693,13 @@ describe('summarizeGridPlan y summarizeDcaPlan: planes de $20', () => {
       expect(summary.maxLossUsdt).toBeCloseTo(0.98085325, 6);
     });
 
+    it('un plan con solo la orden base no rompe: el funding cuenta solo la base (7,5835)', () => {
+      const plan = dcaPlan();
+      const onlyBase = { ...plan, orders: plan.orders.slice(0, 1) };
+      const summary = summarizeDcaPlan(onlyBase, ctx(0.0001, 'tendencia_alcista'));
+      expect(summary.fundingNotionalUsdt).toBeCloseTo(7.5835, 4);
+    });
+
     it('pasa con funding 0,01%', () => {
       const summary = summarizeDcaPlan(dcaPlan(), ctx(0.0001, 'tendencia_alcista'));
       expect(evaluateSignal(summary, state())).toEqual({ ok: true });
@@ -761,14 +772,14 @@ describe('deslizamiento en la pérdida del peor caso de los planes', () => {
       low: b.low - 4.26,
       close: b.close - 4.26,
     }));
-    const long: DcaInput = { regime: 'tendencia_alcista', candles1h, candles4h: flatFourHourSeries(147.59), capital, filters: solFilters };
+    const long: DcaInput = { regime: 'tendencia_alcista', dailyTrend: 'alcista', candles1h, candles4h: flatFourHourSeries(147.59), capital, filters: solFilters };
     return side === 'long'
       ? long
-      : { ...long, regime: 'tendencia_bajista', candles1h: mirror(candles1h), candles4h: mirror(long.candles4h) };
+      : { ...long, regime: 'tendencia_bajista', dailyTrend: 'bajista', candles1h: mirror(candles1h), candles4h: mirror(long.candles4h) };
   }
 
   function dca(capital: number, side: 'long' | 'short', risk: RiskConfig = defaultRiskConfig): DcaPlan | null {
-    const result = buildDcaPlan(dcaInput(capital, side), undefined, risk);
+    const result = buildDcaPlan(dcaInput(capital, side), LEGACY_DCA_CONFIG, risk);
     return result.status === 'plan' ? result.plan : null;
   }
 

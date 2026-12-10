@@ -16,10 +16,13 @@ export class BacktestArgsError extends Error {
 /** Texto de ayuda de `pnpm backtest`. */
 export const BACKTEST_USAGE = [
   'Uso: pnpm backtest --strategy <grid|dca|all> --symbol <PAR|all> --from <AAAA-MM-DD> --to <AAAA-MM-DD>',
-  '                    [--mode study|single] [--dca-tp <fracción>] [--grid-range <30-50>] [--capital fixed|ladder]',
+  '                    [--mode study|single] [--dca-tp <fracción>] [--dca-orders <n|min-max>]\n                    [--dca-min-stop <fracción>] [--daily-filter on|off] [--grid-range <30-50>] [--capital fixed|ladder]',
   '  --strategy all corre las estrategias habilitadas (hoy solo DCA: el Grid está en pausa, TB-28); --strategy grid lo corre igual.',
   '  --mode study (por defecto): estudio completo (optimización 70% / validación 30%).',
-  '  --mode single: una sola corrida; admite --dca-tp, --grid-range y --capital. Con study dan error.',
+  '  --mode single: una sola corrida; admite --dca-tp, --dca-orders, --grid-range y --capital. Con study dan error.',
+  '  --dca-orders <n> fija la cantidad exacta de órdenes DCA (1 a 5; Binance no acepta 0); <min>-<max> (por ejemplo 2-5) fija el rango del que elige el asesor.',
+  '  --dca-min-stop es la distancia mínima del stop a la entrada del DCA (por defecto la de la config); --daily-filter on|off (por defecto on) prende o apaga el',
+  '  filtro de tendencia diaria del DCA. Sin estas opciones corre la config actual: es otra variante del protocolo.',
   '  --to es inclusivo y no pasa de la última vela de 4h cerrada.',
 ].join('\n');
 
@@ -35,6 +38,12 @@ export interface BacktestRequest {
   mode: 'study' | 'single';
   /** Solo en `single`; sin `--dca-tp` queda `undefined` y se usa el de la config. */
   dcaTakeProfitPct?: number;
+  /** Solo en `single`; mínimo y máximo de órdenes DCA (`--dca-orders 1` da 1 y 1; `2-5` da 2 y 5). Sin la opción queda `undefined`. */
+  dcaOrders?: { min: number; max: number };
+  /** Solo en `single`; distancia mínima del stop del DCA (fracción). */
+  dcaMinStopPct?: number;
+  /** Solo en `single`; `false` con `--daily-filter off`. */
+  dailyTrendFilter?: boolean;
   gridRangeCandles?: number;
   /** Solo en `single` (por defecto `fixed`). */
   capital: 'fixed' | 'ladder';
@@ -87,12 +96,28 @@ function validated(flag: string, text: string, check: (value: number) => void): 
   return value;
 }
 
+/** `--dca-orders`: un entero `n` (mínimo = máximo = n) o un rango `min-max`; los límites son los de `src/config/dca.ts`. */
+function parseOrders(text: string): { min: number; max: number } {
+  const range = /^(\d+)-(\d+)$/.exec(text.trim());
+  const min = parseNumber('--dca-orders', range?.[1] ?? text);
+  const max = parseNumber('--dca-orders', range?.[2] ?? text);
+  if (min < 1 || max < 1) {
+    throw new BacktestArgsError(`--dca-orders: Binance exige al menos una orden DCA (el bot no acepta 0); recibí "${text}".\n${BACKTEST_USAGE}`);
+  }
+  try {
+    parseDcaConfig({ minDcaOrders: min, maxDcaOrders: max });
+  } catch (error) {
+    throw new BacktestArgsError(`--dca-orders inválido: ${error instanceof Error ? error.message : String(error)}\n${BACKTEST_USAGE}`);
+  }
+  return { min, max };
+}
+
 /**
  * Convierte los argumentos de la línea de comandos en un pedido de backtest. `--to` es el día inclusivo y nunca pasa de la última vela
  * de 4h cerrada antes de `nowMs`.
  * `gridEnabled` (por defecto el de la config) decide si `all` incluye el Grid.
- * @throws BacktestArgsError si falta una opción obligatoria, hay un valor inválido, una opción desconocida, `--dca-tp`, `--grid-range`
- *   o `--capital` con el modo `study`, o `from` no es anterior a `to`.
+ * @throws BacktestArgsError si falta una opción obligatoria, hay un valor inválido, una opción desconocida, `--dca-tp`, `--dca-orders`,
+ *   `--dca-min-stop`, `--daily-filter`, `--grid-range` o `--capital` con el modo `study`, o `from` no es anterior a `to`.
  */
 export function parseBacktestArgs(
   argv: readonly string[],
@@ -113,6 +138,9 @@ export function parseBacktestArgs(
         to: { type: 'string' },
         mode: { type: 'string' },
         'dca-tp': { type: 'string' },
+        'dca-orders': { type: 'string' },
+        'dca-min-stop': { type: 'string' },
+        'daily-filter': { type: 'string' },
         'grid-range': { type: 'string' },
         capital: { type: 'string' },
       },
@@ -128,7 +156,7 @@ export function parseBacktestArgs(
   if (mode !== 'study' && mode !== 'single') {
     throw new BacktestArgsError(`--mode debe ser study o single; recibí "${mode}".\n${BACKTEST_USAGE}`);
   }
-  const singleOnly = (['dca-tp', 'grid-range', 'capital'] as const).filter((flag) => values[flag] !== undefined);
+  const singleOnly = (['dca-tp', 'dca-orders', 'dca-min-stop', 'daily-filter', 'grid-range', 'capital'] as const).filter((flag) => values[flag] !== undefined);
   if (mode === 'study' && singleOnly.length > 0) {
     throw new BacktestArgsError(`${singleOnly.map((f) => `--${f}`).join(', ')} solo se usa con --mode single.\n${BACKTEST_USAGE}`);
   }
@@ -145,7 +173,17 @@ export function parseBacktestArgs(
   if (values['grid-range'] !== undefined && !strategies.includes('grid')) {
     throw new BacktestArgsError(`--grid-range solo se usa si el Grid está entre las estrategias (--strategy grid, o all con el Grid habilitado).\n${BACKTEST_USAGE}`);
   }
+  const dcaOnly = (['dca-orders', 'dca-min-stop', 'daily-filter'] as const).filter((flag) => values[flag] !== undefined);
+  if (dcaOnly.length > 0 && !strategies.includes('dca')) {
+    throw new BacktestArgsError(`${dcaOnly.map((f) => `--${f}`).join(', ')} solo se usa si el DCA está entre las estrategias (--strategy dca o all).\n${BACKTEST_USAGE}`);
+  }
+  const dailyFilter = values['daily-filter'];
+  if (dailyFilter !== undefined && dailyFilter !== 'on' && dailyFilter !== 'off') {
+    throw new BacktestArgsError(`--daily-filter debe ser on u off; recibí "${dailyFilter}".\n${BACKTEST_USAGE}`);
+  }
   const dcaTp = values['dca-tp'];
+  const dcaOrders = values['dca-orders'];
+  const dcaMinStop = values['dca-min-stop'];
   const gridRange = values['grid-range'];
   const capital = values.capital ?? 'fixed';
   return {
@@ -155,6 +193,9 @@ export function parseBacktestArgs(
     to,
     mode,
     ...(dcaTp === undefined ? {} : { dcaTakeProfitPct: validated('--dca-tp', dcaTp, (v) => parseDcaConfig({ takeProfitPct: v })) }),
+    ...(dcaOrders === undefined ? {} : { dcaOrders: parseOrders(dcaOrders) }),
+    ...(dcaMinStop === undefined ? {} : { dcaMinStopPct: validated('--dca-min-stop', dcaMinStop, (v) => parseDcaConfig({ minStopDistancePct: v })) }),
+    ...(dailyFilter === undefined ? {} : { dailyTrendFilter: dailyFilter === 'on' }),
     ...(gridRange === undefined ? {} : { gridRangeCandles: validated('--grid-range', gridRange, (v) => parseGridConfig({ rangeCandles: v })) }),
     capital,
     command: { strategy, symbol, from: fromText, to: toText, mode, ...(mode === 'single' ? { capital } : {}) },

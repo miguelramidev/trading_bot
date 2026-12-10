@@ -192,6 +192,7 @@ describe('parseBacktestArgs: errores', () => {
 
   it.each([
     ['--dca-tp', '0.02'],
+    ['--dca-orders', '1'],
     ['--grid-range', '40'],
     ['--capital', 'ladder'],
     ['--capital', 'fixed'],
@@ -212,6 +213,69 @@ describe('parseBacktestArgs: errores', () => {
     const message = messageOf([...valid, '--mode', 'single', '--dca-tp', value]);
     expect(message).toContain('--dca-tp');
     expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it.each(['1', '2', '5'])('en modo single acepta --dca-orders %s y lo deja en el pedido como mínimo = máximo', (value) => {
+    expect(parse([...valid, '--mode', 'single', '--dca-orders', value]).dcaOrders).toEqual({ min: Number(value), max: Number(value) });
+  });
+
+  it.each([
+    ['2-5', 2, 5],
+    ['1-2', 1, 2],
+    ['1-1', 1, 1],
+  ])('en modo single acepta el rango --dca-orders %s', (value, min, max) => {
+    expect(parse([...valid, '--mode', 'single', '--dca-orders', value]).dcaOrders).toEqual({ min, max });
+  });
+
+  it.each(['0', '0-2', '0-0'])('rechaza --dca-orders "%s": Binance exige al menos una orden DCA', (value) => {
+    const message = messageOf([...valid, '--mode', 'single', '--dca-orders', value]);
+    expect(message).toContain('Binance exige al menos una orden DCA');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it.each(['3-2', '1-6', '1-', '-2', '2-5-1', 'a-b'])('rechaza el rango --dca-orders inválido "%s"', (value) => {
+    expect(messageOf([...valid, '--mode', 'single', '--dca-orders', value])).toContain('--dca-orders');
+  });
+
+  it('acepta --dca-min-stop y --daily-filter en single, y la base de la hipótesis completa', () => {
+    const request = parse([...valid, '--mode', 'single', '--dca-tp', '0.03', '--dca-orders', '2-5', '--dca-min-stop', '0', '--daily-filter', 'off']);
+    expect(request).toMatchObject({ dcaTakeProfitPct: 0.03, dcaOrders: { min: 2, max: 5 }, dcaMinStopPct: 0, dailyTrendFilter: false });
+    expect(parse([...valid, '--mode', 'single', '--daily-filter', 'on']).dailyTrendFilter).toBe(true);
+  });
+
+  it('sin --dca-min-stop ni --daily-filter el pedido no los trae (vale la config)', () => {
+    const request = parse([...valid, '--mode', 'single']);
+    expect(request.dcaMinStopPct).toBeUndefined();
+    expect(request.dailyTrendFilter).toBeUndefined();
+  });
+
+  it.each(['-0.01', '0.21', 'abc', ''])('rechaza --dca-min-stop inválido "%s"', (value) => {
+    expect(messageOf([...valid, '--mode', 'single', '--dca-min-stop', value])).toContain('--dca-min-stop');
+  });
+
+  it.each(['yes', 'ON', ''])('rechaza --daily-filter distinto de on u off "%s"', (value) => {
+    expect(messageOf([...valid, '--mode', 'single', '--daily-filter', value])).toContain('--daily-filter');
+  });
+
+  it.each([['--dca-min-stop', '0.03'], ['--daily-filter', 'off']])('%s se rechaza en modo estudio y sin DCA', (flag, value) => {
+    expect(messageOf([...valid, flag, value])).toContain('single');
+    expect(messageOf([...validGrid, '--mode', 'single', flag, value])).toContain(`${flag} solo se usa si el DCA`);
+  });
+
+  it('sin --dca-orders el pedido no lo trae (el asesor elige con los valores de la config)', () => {
+    expect(parse([...valid, '--mode', 'single']).dcaOrders).toBeUndefined();
+  });
+
+  it.each(['-1', '6', '1.5', 'abc', '', 'NaN', 'Infinity'])('rechaza --dca-orders inválido "%s"', (value) => {
+    const message = messageOf([...valid, '--mode', 'single', '--dca-orders', value]);
+    expect(message).toContain('--dca-orders');
+    expect(message).toContain(BACKTEST_USAGE);
+  });
+
+  it('--dca-orders se rechaza si el DCA no está entre las estrategias y se acepta con all', () => {
+    const rest = [...without('--strategy'), '--mode', 'single', '--dca-orders', '1'];
+    expect(messageOf(['--strategy', 'grid', ...rest])).toContain('--dca-orders solo se usa');
+    expect(parse(['--strategy', 'all', ...rest]).dcaOrders).toEqual({ min: 1, max: 1 });
   });
 
   it.each(['29', '51', '40.5', '0', '-30', 'abc', '', 'NaN'])('rechaza --grid-range fuera de rango o no entero "%s"', (value) => {
@@ -252,7 +316,7 @@ describe('parseBacktestArgs: errores', () => {
   });
 
   it('el uso nombra todas las opciones', () => {
-    for (const flag of ['--strategy', '--symbol', '--from', '--to', '--mode', '--dca-tp', '--grid-range', '--capital']) {
+    for (const flag of ['--strategy', '--symbol', '--from', '--to', '--mode', '--dca-tp', '--dca-orders', '--dca-min-stop', '--daily-filter', '--grid-range', '--capital']) {
       expect(BACKTEST_USAGE).toContain(flag);
     }
   });

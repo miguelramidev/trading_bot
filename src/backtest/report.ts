@@ -6,7 +6,7 @@ import type { RegimeConfig } from '../config/regime.js';
 import type { ValidationConfig } from '../config/validation.js';
 import { assessSignificance, resultsInR, type Metrics, type Significance, type SignalSummary } from '../metrics/index.js';
 import type { BacktestData } from './data.js';
-import type { Approval, OptimizationRow, RunSummary, StudyConfigs, StudyResult } from './study.js';
+import type { Approval, OptimizationRow, RunSummary, SingleRun, StudyConfigs, StudyResult } from './study.js';
 import type { Costs } from './types.js';
 import type { VariantCount } from './variants.js';
 
@@ -81,6 +81,7 @@ export function runReportJson(summary: RunSummary): JsonReport {
     finalCapital: summary.finalCapital,
     metrics: summary.metrics,
     signals: summary.signals,
+    noSetups: summary.noSetups,
     planStats: summary.planStats,
     dcaDetail: summary.dcaDetail,
     gridDetail: summary.gridDetail,
@@ -187,8 +188,14 @@ export function studyJson(study: StudyResult, meta: ReportMeta): JsonReport {
 }
 
 /** JSON de una corrida suelta (`--mode single`): el mismo encabezado y un solo `run`. */
-export function singleJson(run: RunSummary, meta: ReportMeta): JsonReport {
-  return { ...baseJson(meta, run.dataNotes.fundingMarkFallbacks), run: runReportJson(run), significance: significanceJson(run, meta.protocol) };
+export function singleJson(run: SingleRun, meta: ReportMeta): JsonReport {
+  const { costsX2, ...base } = run;
+  return {
+    ...baseJson(meta, base.dataNotes.fundingMarkFallbacks),
+    run: runReportJson(base),
+    costsX2: { run: runReportJson(costsX2), significance: significanceJson(costsX2, meta.protocol) },
+    significance: significanceJson(base, meta.protocol),
+  };
 }
 
 // --- Tablas de consola ---
@@ -277,7 +284,14 @@ function signalsLines(label: string, run: RunSummary): string {
   const codes = Object.entries(s.rejected).sort((a, b) => b[1] - a[1]);
   const header = `${label}: emitidas ${s.emitted}, tomadas ${s.taken}, huecos saltados ${s.skippedGap}`;
   const body = codes.length === 0 ? '  sin rechazos' : table(['Rechazo', 'Cantidad'], codes.map(([code, n]) => [code, String(n)])).replace(/^/gm, '  ');
-  return `${header}\n${body}\n${minimumLine(run)}\n  Señales tomadas que no se abrieron (hueco o fin del período): ${run.dataNotes.entriesDropped}`;
+  return `${header}\n${body}\n${noSetupsLine(run)}\n${minimumLine(run)}\n  Señales tomadas que no se abrieron (hueco o fin del período): ${run.dataNotes.entriesDropped}`;
+}
+
+/** "Sin setup" por la tendencia diaria: no son señales emitidas ni rechazos; el filtro frenó un retroceso ya encontrado. */
+function noSetupsLine(run: RunSummary): string {
+  const codes = Object.entries(run.noSetups).sort((a, b) => b[1] - a[1]);
+  const detail = codes.length === 0 ? 'ninguno' : codes.map(([code, n]) => `${code} ${n}`).join(', ');
+  return `  Sin setup por la tendencia diaria (no cuentan como señales; una por vela de 1h con retroceso): ${detail}`;
 }
 
 const total = (histogram: Record<number, number>): number => Object.values(histogram).reduce((a, b) => a + b, 0);
@@ -353,13 +367,19 @@ export function renderStudy(study: StudyResult, protocol: Protocol): string {
 }
 
 /** Tablas de una corrida suelta para la consola. */
-export function renderSingle(run: RunSummary, protocol: Protocol): string {
+export function renderSingle(single: SingleRun, protocol: Protocol): string {
+  const { costsX2, ...run } = single;
   const label = run.params.strategies.join('+');
+  const stress = costsX2.metrics.all;
   return [
     section('Qué mide y qué no', WHAT_IT_MEASURES),
     section(
       `Corrida (${range(run.period)}, ${run.capitalMode === 'ladder' ? 'escalera' : `$${run.fixedCapital} fijos`})`,
       table(['Estrategia', ...METRIC_HEADERS, 'Nota'], [[label, ...metricsCells(run.metrics.all), insignificant(run.metrics.all)]]),
+    ),
+    section(
+      'Con costos de estrés (x2: comisión, deslizamiento)',
+      table(['Estrategia', 'n', 'Exp. USDT', 'Exp. R'], [[label, String(stress.n), usdt(stress.expectancyUsdt), stress.expectancyR.toFixed(3)]]),
     ),
     section('Significancia', significanceSection([{ label, run }], protocol)),
     section('Señales', signalsLines(label, run)),

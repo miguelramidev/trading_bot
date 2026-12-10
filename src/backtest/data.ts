@@ -7,7 +7,9 @@ import { defaultTrendConfig, type TrendConfig } from '../config/trend.js';
 import { INTERVAL_MS, type Candle, type FundingRateRow, type SymbolFilters } from '../exchange/types.js';
 import { loadCandles, type CandleCache, type GapRange } from '../market/candle-cache.js';
 import { loadFunding, loadSymbolFilters, type FundingGap } from '../market/funding-cache.js';
+import { dailyTrendSeries } from '../regime/daily-trend.js';
 import type { RegimeReading } from '../regime/detector.js';
+import type { DailyTrendReading } from '../strategies/dca/types.js';
 import { buildRegimeTimeline, segmentStarts } from './regime-timeline.js';
 
 /** Historia de funding antes de `from`: la decisión en la primera vela necesita la última tasa liquidada (el cobro más largo es de 8 h; 24 h son tres cobros). */
@@ -36,6 +38,12 @@ export interface SymbolData extends RawSymbolData {
   starts1h: readonly number[];
   starts4h: readonly number[];
   starts1d: readonly number[];
+  /**
+   * Una lectura de tendencia diaria por vela de 1d (alineada con `candles1d`), calculada una vez por par. La lectura de la vela `i` vale
+   * desde que `i` cierra. Es `sin_datos` mientras la vela no tenga `donchianPeriod + 1` días seguidos hacia atrás (inicio de la serie
+   * o reinicio por un hueco); la serie de `dailyTrendSeries` ahí diría `ninguna`, y se distingue de "no hubo ruptura".
+   */
+  dailyTrends: readonly DailyTrendReading[];
 }
 
 /** Datos de todos los pares, por símbolo. */
@@ -48,15 +56,30 @@ export interface DataRequest {
   to: number;
 }
 
-/** Calcula la línea de régimen y los inicios de tramo de un par. Función pura. */
-export function assembleSymbolData(symbol: string, raw: RawSymbolData, regimeConfig: RegimeConfig = defaultRegimeConfig): SymbolData {
+/** Lectura de tendencia diaria de cada vela de 1d; `sin_datos` donde `dailyTrendSeries` aún no tiene canal completo. */
+function dailyReadings(candles1d: readonly Candle[], starts1d: readonly number[], trendConfig: TrendConfig): DailyTrendReading[] {
+  return dailyTrendSeries(candles1d, trendConfig).map((trend, i) => {
+    const contiguous = i - (starts1d[i] ?? 0) + 1;
+    return contiguous <= trendConfig.donchianPeriod ? 'sin_datos' : trend;
+  });
+}
+
+/** Calcula la línea de régimen, la de tendencia diaria y los inicios de tramo de un par. Función pura. */
+export function assembleSymbolData(
+  symbol: string,
+  raw: RawSymbolData,
+  regimeConfig: RegimeConfig = defaultRegimeConfig,
+  trendConfig: TrendConfig = defaultTrendConfig,
+): SymbolData {
+  const starts1d = segmentStarts(raw.candles1d, INTERVAL_MS['1d']);
   return {
     ...raw,
     symbol,
     regimes: buildRegimeTimeline(raw.candles4h, regimeConfig),
     starts1h: segmentStarts(raw.candles1h, INTERVAL_MS['1h']),
     starts4h: segmentStarts(raw.candles4h, INTERVAL_MS['4h']),
-    starts1d: segmentStarts(raw.candles1d, INTERVAL_MS['1d']),
+    starts1d,
+    dailyTrends: dailyReadings(raw.candles1d, starts1d, trendConfig),
   };
 }
 
@@ -95,7 +118,7 @@ export function loadBacktestData(
   const { regimeConfig = defaultRegimeConfig, historyCandles = defaultMarketConfig.historyCandles, trendConfig = defaultTrendConfig } = options;
   const data: Record<string, SymbolData> = {};
   for (const symbol of request.symbols) {
-    data[symbol] = assembleSymbolData(symbol, readSymbol(cache, symbol, request, historyCandles, trendConfig.historyDays), regimeConfig);
+    data[symbol] = assembleSymbolData(symbol, readSymbol(cache, symbol, request, historyCandles, trendConfig.historyDays), regimeConfig, trendConfig);
   }
   return data;
 }

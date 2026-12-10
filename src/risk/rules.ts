@@ -291,8 +291,8 @@ export function summarizeGridPlan(
  *
  * - Ganancia bruta: notional de la base × `takeProfitTarget` (el take profit se mide sobre el precio promedio).
  * - Comisiones: taker en la entrada a mercado y taker en el take profit (`takerFeeRate` × notional × (2 + TP)).
- *   atajo: se supone que el TP sale como taker hasta confirmar en la app que es una orden límite (maker).
- * - Funding: exposición probable, la base más la DCA 1.
+ *   El TP del bot DCA se cuenta siempre como taker (decisión de TB-32): lo ejecuta el bot de Binance y no se puede asegurar maker.
+ * - Funding: exposición probable, la base más la DCA 1 (si el plan no tiene órdenes DCA, solo la base).
  */
 export function summarizeDcaPlan(
   plan: DcaPlan,
@@ -300,7 +300,6 @@ export function summarizeDcaPlan(
   risk: RiskConfig = defaultRiskConfig,
 ): RiskSignalSummary {
   const base = at(plan.orders, 0);
-  const dca1 = at(plan.orders, 1);
   const takeProfit = plan.binance.takeProfitTarget;
   return {
     strategy: 'dca',
@@ -308,7 +307,7 @@ export function summarizeDcaPlan(
     hasStop: Number.isFinite(plan.stopPrice) && plan.stopPrice > 0,
     maxLossUsdt: plan.maxLossUsdt,
     feesUsdt: base.notional * risk.takerFeeRate * (2 + takeProfit),
-    fundingNotionalUsdt: base.notional + dca1.notional,
+    fundingNotionalUsdt: base.notional + (plan.orders[1]?.notional ?? 0),
     expectedProfitUsdt: base.notional * takeProfit,
   };
 }

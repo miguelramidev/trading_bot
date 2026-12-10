@@ -17,13 +17,29 @@ import {
   solFilters,
   withClose,
 } from '../../../tests/fixtures/dca/candles.js';
-import { buildDcaPlan } from './plan.js';
+import { buildDcaPlan as buildPlan } from './plan.js';
 import type { DcaBar, DcaInput, DcaPlan, DcaResult } from './types.js';
+
+/**
+ * Los valores de antes de TB-32 (2 a 5 órdenes DCA, sin stop mínimo): las pruebas de abajo cubren esas reglas, que siguen
+ * valiendo con esta configuración. Las de TB-32 (valores nuevos por defecto, tendencia diaria, stop mínimo) están al final y usan `buildPlan`.
+ */
+const LEGACY_CONFIG: DcaConfig = { ...defaultDcaConfig, minDcaOrders: 2, maxDcaOrders: 5, minStopDistancePct: 0 };
+
+/** `LEGACY_CONFIG` con otros valores encima (validados). */
+function legacyConfig(overrides: Record<string, unknown>): DcaConfig {
+  return parseDcaConfig({ minDcaOrders: 2, maxDcaOrders: 5, minStopDistancePct: 0, ...overrides });
+}
+
+function buildDcaPlan(input: DcaInput, config: DcaConfig = LEGACY_CONFIG, risk: Parameters<typeof buildPlan>[2] = defaultRiskConfig): DcaResult {
+  return buildPlan(input, config, risk);
+}
 
 /** Long: 1h con retroceso y confirmación (entrada 155,85, ATR ≈ 0,97) y 4h alcista (stop 144,70 = EMA50 de 4h). */
 function longInput(overrides: Partial<DcaInput> = {}): DcaInput {
   return {
     regime: 'tendencia_alcista',
+    dailyTrend: 'alcista',
     candles1h: hourlySeries({ pullbackBars: 6 }),
     candles4h: fourHourSeries(),
     capital: 200,
@@ -36,6 +52,7 @@ function longInput(overrides: Partial<DcaInput> = {}): DcaInput {
 function shortInput(overrides: Partial<DcaInput> = {}): DcaInput {
   return {
     regime: 'tendencia_bajista',
+    dailyTrend: 'bajista',
     candles1h: mirror(hourlySeries({ pullbackBars: 6 })),
     candles4h: mirror(fourHourSeries()),
     capital: 200,
@@ -215,7 +232,7 @@ describe('buildDcaPlan: stop', () => {
 
   it('en el borde de 2,5 ATR (con el stop ya redondeado a 4 decimales y al tick) 153,41 da plan con n=2 y 153,42 no', () => {
     // Riesgo de 2% para que el apalancamiento no tape el efecto del stop.
-    const config = parseDcaConfig({ worstCaseRiskPct: 0.02 });
+    const config = legacyConfig({ worstCaseRiskPct: 0.02 });
     const withStop = (stop: number) => buildDcaPlan(longInput({ candles4h: flatFourHourSeries(stop + 0.5), capital: 200 }), config);
     // Stop 153,41: Stop Loss % 0,0156 -> 153,4189 -> 153,41 (2,44 de distancia >= 2,5 ATR = 2,4277): justo afuera.
     const ok = expectPlan(withStop(153.41));
@@ -227,7 +244,7 @@ describe('buildDcaPlan: stop', () => {
   });
 
   it('barrido del stop alrededor de 2,5 ATR: hay plan si y solo si el stop final queda a >= 2,5 ATR, y el Stop Loss % también', () => {
-    const config = parseDcaConfig({ worstCaseRiskPct: 0.02 });
+    const config = legacyConfig({ worstCaseRiskPct: 0.02 });
     const entry = 155.85;
     const atr = expectPlan(buildDcaPlan(longInput())).context.atr;
     let plans = 0;
@@ -255,7 +272,7 @@ describe('buildDcaPlan: stop', () => {
 
   it('un stop que redondea a Stop Loss % 0 con pocos decimales da invalid_stop', () => {
     // Con 1 decimal (0,1 = 10%) el Stop Loss % de un stop a ~1% redondea hacia adentro a 0.
-    const config = parseDcaConfig({ fieldPctDecimals: 1 });
+    const config = legacyConfig({ fieldPctDecimals: 1 });
     const result = buildDcaPlan(longInput({ candles4h: flatFourHourSeries(154.5), capital: 1000 }), config);
     expect(result).toMatchObject({ status: 'rejected', code: 'invalid_stop' });
   });
@@ -310,14 +327,14 @@ describe('buildDcaPlan: cantidad de órdenes DCA', () => {
   });
 
   it('minDcaOrders = maxDcaOrders = 2 fuerza n=2 y no hay límite', () => {
-    const config = parseDcaConfig({ minDcaOrders: 2, maxDcaOrders: 2 });
+    const config = legacyConfig({ minDcaOrders: 2, maxDcaOrders: 2 });
     const plan = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), config));
     expect(plan.dcaOrderCount).toBe(2);
     expect(plan.dcaOrderCountLimit).toBeNull();
   });
 
   it('minDcaOrders = maxDcaOrders = 5 no baja de 5: rechaza si 5 no cumple', () => {
-    const config = parseDcaConfig({ minDcaOrders: 5, maxDcaOrders: 5 });
+    const config = legacyConfig({ minDcaOrders: 5, maxDcaOrders: 5 });
     expect(buildDcaPlan(longInput({ capital: 50 }), config).status).toBe('rejected');
     expect(expectPlan(buildDcaPlan(longInput({ capital: 1000 }), config)).dcaOrderCount).toBe(5);
   });
@@ -328,7 +345,7 @@ describe('buildDcaPlan: cantidad de órdenes DCA', () => {
     const plan = expectPlan(buildDcaPlan(near));
     expect(plan.leverage).toBeGreaterThan(1);
     expect(plan.leverage).toBeLessThanOrEqual(5);
-    const capped = buildDcaPlan(near, defaultDcaConfig, { ...defaultRiskConfig, maxLeverage: 1 });
+    const capped = buildDcaPlan(near, LEGACY_CONFIG, { ...defaultRiskConfig, maxLeverage: 1 });
     expect(capped).toMatchObject({ status: 'rejected', code: 'max_leverage' });
   });
 
@@ -557,14 +574,14 @@ describe('buildDcaPlan: sin mirar el futuro', () => {
 
 describe('buildDcaPlan: configuración propia', () => {
   it('un takeProfitPct distinto cambia los campos de Binance y los precios del take profit', () => {
-    const config: DcaConfig = parseDcaConfig({ takeProfitPct: 0.03 });
+    const config: DcaConfig = legacyConfig({ takeProfitPct: 0.03 });
     const plan = expectPlan(buildDcaPlan(longInput(), config));
     expect(plan.binance.takeProfitTarget).toBe(0.03);
     expect(Math.abs(plan.takeProfitPriceFromEntry - plan.entryPrice * 1.03)).toBeLessThanOrEqual(0.0051);
   });
 
   it('un multiplicador de 1 deja todas las órdenes con el mismo margen', () => {
-    const config = parseDcaConfig({ amountMultiplier: 1 });
+    const config = legacyConfig({ amountMultiplier: 1 });
     const plan = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), config));
     // Con multiplicador 1 el margen de todas las órdenes es el mismo (la cantidad no: cada una tiene su precio).
     const margins = plan.orders.map((o) => o.margin);
@@ -573,14 +590,14 @@ describe('buildDcaPlan: configuración propia', () => {
   });
 
   it('un worstCaseRiskPct menor achica la pérdida máxima', () => {
-    const config = parseDcaConfig({ worstCaseRiskPct: 0.02 });
+    const config = legacyConfig({ worstCaseRiskPct: 0.02 });
     const plan = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), config));
     expect(plan.maxLossUsdt).toBeLessThanOrEqual(20 + 1e-9);
   });
 
   it('el riskPerTrade del RiskConfig no manda: el presupuesto del peor caso es worstCaseRiskPct', () => {
     const withDefaultRisk = buildDcaPlan(longInput({ capital: 1000 }));
-    const withLowRisk = buildDcaPlan(longInput({ capital: 1000 }), defaultDcaConfig, { ...defaultRiskConfig, riskPerTrade: 0.01 });
+    const withLowRisk = buildDcaPlan(longInput({ capital: 1000 }), LEGACY_CONFIG, { ...defaultRiskConfig, riskPerTrade: 0.01 });
     expect(withLowRisk).toEqual(withDefaultRisk);
   });
 });
@@ -820,7 +837,7 @@ describe('buildDcaPlan: modelo de márgenes de Binance (B1)', () => {
 
   it('con comisiones en 0 la pérdida del plan es menor que con las comisiones por defecto', () => {
     const base = expectPlan(buildDcaPlan(longInput({ capital: 1000 })));
-    const free = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), defaultDcaConfig, { ...defaultRiskConfig, takerFeeRate: 0 }));
+    const free = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), LEGACY_CONFIG, { ...defaultRiskConfig, takerFeeRate: 0 }));
     expect(free.maxLossUsdt).toBeLessThan(base.maxLossUsdt);
   });
 });
@@ -866,7 +883,7 @@ describe('buildDcaPlan: márgenes redondeados contra el mínimo del par (B2)', (
 
 describe('buildDcaPlan: campos de porcentaje y presupuesto de riesgo', () => {
   it.each([2, 4, 6])('con fieldPctDecimals %i, la desviación y el Stop Loss % son múltiplos de 10^-%i (long y short)', (decimals) => {
-    const config = parseDcaConfig({ fieldPctDecimals: decimals });
+    const config = legacyConfig({ fieldPctDecimals: decimals });
     const step = 10 ** -decimals;
     for (const input of [longInput({ capital: 1000 }), shortInput({ capital: 1000 })]) {
       const plan = expectPlan(buildDcaPlan(input, config));
@@ -880,7 +897,7 @@ describe('buildDcaPlan: campos de porcentaje y presupuesto de riesgo', () => {
   });
 
   it('con 6 decimales los campos son más finos que con 4 (0,006231 y 0,071543 en el long)', () => {
-    const plan = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), parseDcaConfig({ fieldPctDecimals: 6 })));
+    const plan = expectPlan(buildDcaPlan(longInput({ capital: 1000 }), legacyConfig({ fieldPctDecimals: 6 })));
     expect(plan.binance.priceDeviation).toBe(0.006231);
     expect(plan.binance.stopLossPct).toBe(0.071543);
   });
@@ -967,7 +984,7 @@ describe('buildDcaPlan: ejemplo de capital chico (entrada 151,59, stop 147,09)',
       low: b.low - 4.26,
       close: b.close - 4.26,
     }));
-    return { regime: 'tendencia_alcista', candles1h, candles4h: flatFourHourSeries(147.59), capital, filters: solFilters };
+    return { regime: 'tendencia_alcista', dailyTrend: 'alcista', candles1h, candles4h: flatFourHourSeries(147.59), capital, filters: solFilters };
   }
 
   it('con 20 USDT da n=2, apalancamiento 2x y pérdida máxima cerca de 1 sin pasarla', () => {
@@ -988,5 +1005,196 @@ describe('buildDcaPlan: ejemplo de capital chico (entrada 151,59, stop 147,09)',
     const plan = expectPlan(buildDcaPlan(smallInput(200)));
     expect(plan.dcaOrderCount).toBe(5);
     expect(plan.maxLossUsdt).toBeLessThanOrEqual(10);
+  });
+});
+
+describe('buildDcaPlan (TB-32): filtro de tendencia diaria', () => {
+  it('long: con tendencia alcista hay plan', () => {
+    expect(buildPlan(longInput({ dailyTrend: 'alcista' })).status).toBe('plan');
+  });
+
+  it('long: con tendencia bajista, no_entry daily_trend_against con motivo', () => {
+    const result = buildPlan(longInput({ dailyTrend: 'bajista' }));
+    expect(result).toMatchObject({ status: 'no_entry', code: 'daily_trend_against' });
+    expect('reason' in result && result.reason).toMatch(/bajista/);
+  });
+
+  it('long: sin tendencia, no_entry daily_trend_none con motivo', () => {
+    const result = buildPlan(longInput({ dailyTrend: 'ninguna' }));
+    expect(result).toMatchObject({ status: 'no_entry', code: 'daily_trend_none' });
+    expect('reason' in result && result.reason).toMatch(/tendencia diaria/);
+  });
+
+  it('short: con tendencia bajista hay plan', () => {
+    expect(buildPlan(shortInput({ dailyTrend: 'bajista' })).status).toBe('plan');
+  });
+
+  it('short: con tendencia alcista, no_entry daily_trend_against', () => {
+    expect(buildPlan(shortInput({ dailyTrend: 'alcista' }))).toMatchObject({ status: 'no_entry', code: 'daily_trend_against' });
+  });
+
+  it('short: sin tendencia, no_entry daily_trend_none', () => {
+    expect(buildPlan(shortInput({ dailyTrend: 'ninguna' }))).toMatchObject({ status: 'no_entry', code: 'daily_trend_none' });
+  });
+
+  it('sin lectura válida de la tendencia diaria (sin_datos): no_entry daily_trend_no_data, distinto de daily_trend_none', () => {
+    expect(buildPlan(longInput({ dailyTrend: 'sin_datos' }))).toMatchObject({ status: 'no_entry', code: 'daily_trend_no_data' });
+    expect(buildPlan(shortInput({ dailyTrend: 'sin_datos' }))).toMatchObject({ status: 'no_entry', code: 'daily_trend_no_data' });
+  });
+
+  it('el filtro se mira con el retroceso ya encontrado: sin retroceso sale no_pullback y sin velas insufficient_candles, no daily_trend_*', () => {
+    const noPullback = buildPlan(longInput({ dailyTrend: 'ninguna', candles1h: hourlySeries({ pullbackBars: 0 }) }));
+    expect(noPullback).toMatchObject({ status: 'no_entry', code: 'no_pullback' });
+    expect(buildPlan(longInput({ dailyTrend: 'ninguna', candles1h: [], candles4h: [] }))).toMatchObject({ status: 'rejected', code: 'insufficient_candles' });
+  });
+
+  it.each(['bajista', 'ninguna', 'sin_datos'] as const)('con dailyTrendFilter apagado el long ignora la tendencia diaria (%s) y arma el mismo plan', (dailyTrend) => {
+    const off = parseDcaConfig({ dailyTrendFilter: false });
+    expect(buildPlan(longInput({ dailyTrend }), off)).toEqual(buildPlan(longInput({ dailyTrend: 'alcista' }), off));
+    expect(buildPlan(longInput({ dailyTrend }), off).status).toBe('plan');
+  });
+
+  it('con dailyTrendFilter apagado el short tampoco mira la tendencia diaria', () => {
+    expect(buildPlan(shortInput({ dailyTrend: 'alcista' }), parseDcaConfig({ dailyTrendFilter: false })).status).toBe('plan');
+  });
+
+  it('con régimen que no es de tendencia sigue saliendo regime_not_trending, aunque la tendencia diaria acompañe', () => {
+    expect(buildPlan(longInput({ regime: 'lateral', dailyTrend: 'alcista' }))).toMatchObject({ status: 'no_entry', code: 'regime_not_trending' });
+  });
+});
+
+describe('buildDcaPlan (TB-32): cantidad de órdenes DCA de 1 a 2', () => {
+  const exactly = (n: number): DcaConfig => parseDcaConfig({ minDcaOrders: n, maxDcaOrders: n });
+
+  it('los valores por defecto son 2 órdenes fijas: mínimo 2 y máximo 2 (TB-32)', () => {
+    expect(defaultDcaConfig).toMatchObject({ minDcaOrders: 2, maxDcaOrders: 2 });
+  });
+
+  it('con capital de sobra y la configuración por defecto elige 2 y dcaOrderCountLimit es null (es el máximo)', () => {
+    const plan = expectPlan(buildPlan(longInput({ capital: 200 })));
+    expect(plan.dcaOrderCount).toBe(2);
+    expect(plan.dcaOrderCountLimit).toBeNull();
+  });
+
+  it('con la configuración por defecto nunca pasa de 2, ni con mucho capital', () => {
+    expect(expectPlan(buildPlan(longInput({ capital: 5000 }))).dcaOrderCount).toBe(2);
+  });
+
+  it.each([1, 2])('con exactamente %i órdenes DCA el plan tiene la base y esas órdenes', (n) => {
+    const plan = expectPlan(buildPlan(longInput({ capital: 200 }), exactly(n)));
+    expect(plan.dcaOrderCount).toBe(n);
+    expect(plan.orders).toHaveLength(n + 1);
+    expect(plan.orders.map((o) => o.kind)).toEqual(['base', ...Array.from({ length: n }, () => 'dca')]);
+    expect(plan.binance.maxDcaOrders).toBe(n);
+    expect(plan.maxLossUsdt).toBeLessThanOrEqual(200 * defaultDcaConfig.worstCaseRiskPct + 1e-9);
+  });
+
+  it('elige la mayor cantidad que cumple: con capital justo para 1 pero no para 2 devuelve 1 y explica por qué no 2', () => {
+    const plan = expectPlan(buildPlan(tightStopInput(10, 147.59), parseDcaConfig({ minDcaOrders: 1, maxDcaOrders: 2 })));
+    expect(plan.dcaOrderCount).toBe(1);
+    expect(plan.dcaOrderCountLimit).toMatchObject({ code: 'min_notional' });
+  });
+
+  it.each(['long', 'short'] as const)('barrido de capital en %s con 1 y 2 órdenes exactas: la cantidad es la pedida, el peor caso no pasa de 5% y el stop está a 3% o más', (side) => {
+    for (const n of [1, 2]) {
+      for (const capital of [10, 25, 50, 100, 200, 500, 1000, 5000]) {
+        const input = side === 'long' ? longInput({ capital }) : shortInput({ capital });
+        const result = buildPlan(input, exactly(n));
+        const label = `${side} n=${n} capital=${capital}`;
+        if (result.status !== 'plan') {
+          // Si no hay plan, tiene que ser un rechazo con motivo, nunca un plan a medias.
+          expect(result.status, label).toBe('rejected');
+          continue;
+        }
+        const plan = result.plan;
+        expect(plan.dcaOrderCount, label).toBe(n);
+        expect(plan.orders, label).toHaveLength(n + 1);
+        expect(plan.maxLossUsdt, label).toBeLessThanOrEqual(0.05 * capital + 1e-9);
+        expect(Math.abs(plan.stopPrice - plan.entryPrice) / plan.entryPrice, label).toBeGreaterThanOrEqual(0.03 - 1e-9);
+      }
+    }
+  });
+
+  it('rechaza una configuración con el mínimo mayor que el máximo', () => {
+    expect(() => parseDcaConfig({ minDcaOrders: 2, maxDcaOrders: 1 })).toThrow(/minDcaOrders/);
+  });
+});
+
+/** 1h con retroceso y confirmación (entrada 151,59, ATR ≈ 0,64) y 4h planas con la EMA50 en `ema4h` (por defecto 149,5: la regla da un stop a ~1,4% de la entrada). */
+function tightStopInput(capital: number, ema4h = 149.5): DcaInput {
+  const candles1h = hourlySeries({ pullbackBars: 6, wick: 0.13 }).map((b) => ({
+    openTime: b.openTime,
+    open: b.open - 4.26,
+    high: b.high - 4.26,
+    low: b.low - 4.26,
+    close: b.close - 4.26,
+  }));
+  return { regime: 'tendencia_alcista', dailyTrend: 'alcista', candles1h, candles4h: flatFourHourSeries(ema4h), capital, filters: solFilters };
+}
+
+describe('buildDcaPlan (TB-32): stop a 3% o más de la entrada', () => {
+  const noMinimum = parseDcaConfig({ minDcaOrders: 1, maxDcaOrders: 1, minStopDistancePct: 0 });
+  const withMinimum = parseDcaConfig({ minDcaOrders: 1, maxDcaOrders: 1 });
+
+  it('por defecto el mínimo es 3%', () => {
+    expect(defaultDcaConfig.minStopDistancePct).toBe(0.03);
+  });
+
+  it('un stop de la regla a ~1% se aleja hasta 3%: Stop Loss % 0.03 y el precio del stop 3% bajo la entrada (long)', () => {
+    const plan = expectPlan(buildPlan(tightStopInput(20), withMinimum));
+    expect(plan.entryPrice).toBe(151.59);
+    expect(plan.binance.stopLossPct).toBe(0.03);
+    expect(plan.stopPrice).toBe(147.04); // 151,59 × 0,97 = 147,0423 -> 147,04 (hacia afuera)
+    expect((plan.entryPrice - plan.stopPrice) / plan.entryPrice).toBeGreaterThanOrEqual(0.03);
+  });
+
+  it('sin el mínimo, el mismo caso deja el stop de la regla (~1,7%)', () => {
+    const plan = expectPlan(buildPlan(tightStopInput(20), noMinimum));
+    expect(plan.binance.stopLossPct).toBeLessThan(0.02);
+    expect(plan.stopPrice).toBeGreaterThan(148.5);
+  });
+
+  it('el riesgo sigue en 2%: la posición sale más chica con el stop alejado', () => {
+    const near = expectPlan(buildPlan(tightStopInput(20), noMinimum));
+    const far = expectPlan(buildPlan(tightStopInput(20), withMinimum));
+    expect(far.totalNotional).toBeLessThan(near.totalNotional * 0.6);
+    expect(far.maxLossUsdt).toBeLessThanOrEqual(20 * defaultDcaConfig.worstCaseRiskPct + 1e-9);
+  });
+
+  it('short: el stop se aleja hasta 3% por encima de la entrada', () => {
+    const long = tightStopInput(20);
+    const short: DcaInput = {
+      ...long,
+      regime: 'tendencia_bajista',
+      dailyTrend: 'bajista',
+      candles1h: mirror(long.candles1h),
+      candles4h: mirror(long.candles4h),
+    };
+    const plan = expectPlan(buildPlan(short, withMinimum));
+    expect(plan.binance.stopLossPct).toBe(0.03);
+    expect((plan.stopPrice - plan.entryPrice) / plan.entryPrice).toBeGreaterThanOrEqual(0.03);
+  });
+
+  it('un stop de la regla que ya está a más de 3% no se acerca', () => {
+    const wide = expectPlan(buildPlan(longInput({ capital: 200 }), withMinimum));
+    const legacy = expectPlan(buildPlan(longInput({ capital: 200 }), noMinimum));
+    expect(wide.binance.stopLossPct).toBeGreaterThan(0.03);
+    expect(wide.binance.stopLossPct).toBe(legacy.binance.stopLossPct);
+    expect(wide.stopPrice).toBe(legacy.stopPrice);
+  });
+
+  it('si con el stop alejado la posición no llega a los mínimos del par, se rechaza (min_notional) aunque con el stop cercano hubiera plan', () => {
+    expect(buildPlan(tightStopInput(5), noMinimum).status).toBe('plan');
+    expect(buildPlan(tightStopInput(5), withMinimum)).toMatchObject({ status: 'rejected', code: 'min_notional' });
+  });
+
+  it('el mínimo se redondea hacia afuera al paso del campo (con 2 decimales de porcentaje, 3,3% da 0,034)', () => {
+    const config = parseDcaConfig({ minDcaOrders: 1, maxDcaOrders: 1, minStopDistancePct: 0.0331, fieldPctDecimals: 3 });
+    expect(expectPlan(buildPlan(tightStopInput(20), config)).binance.stopLossPct).toBe(0.034);
+  });
+
+  it('rechaza un mínimo negativo o mayor a 20%', () => {
+    expect(() => parseDcaConfig({ minStopDistancePct: -0.01 })).toThrow();
+    expect(() => parseDcaConfig({ minStopDistancePct: 0.21 })).toThrow();
   });
 });

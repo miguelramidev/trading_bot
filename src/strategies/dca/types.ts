@@ -1,15 +1,24 @@
 // Tipos del asesor de Futures DCA: entrada, plan, campos de Binance y resultados (TB-7).
 import type { Regime } from '../../regime/detector.js';
+import type { DailyTrend } from '../../regime/daily-trend.js';
 import type { Candle, SymbolFilters } from '../../exchange/types.js';
 import type { RejectionCode, Side } from '../../risk/position-size.js';
 
 /** Vela cerrada que necesita el asesor (una `Candle` del exchange cumple). */
 export type DcaBar = Pick<Candle, 'openTime' | 'open' | 'high' | 'low' | 'close'>;
 
+/**
+ * Lectura de la tendencia diaria que recibe el asesor: la de `dailyTrendSeries`, o `sin_datos` si todavía no hay lectura válida
+ * (sin días cerrados, o menos de 51 días seguidos hacia atrás porque la serie recién empieza o se reinició por un hueco).
+ */
+export type DailyTrendReading = DailyTrend | 'sin_datos';
+
 /** Entrada del asesor. Solo velas cerradas, de la más vieja a la más nueva. */
 export interface DcaInput {
   /** Régimen confirmado de 4h (`RegimeReading.confirmed`). */
   regime: Regime;
+  /** Tendencia diaria al instante de la decisión (`dailyTrendSeries` leída en el último día cerrado). El long exige `alcista`; el short, `bajista`. */
+  dailyTrend: DailyTrendReading;
   /** Velas de 1h cerradas; la última es la de confirmación. */
   candles1h: readonly DcaBar[];
   /** Velas de 4h cerradas. */
@@ -114,7 +123,7 @@ export interface DcaPlan {
 }
 
 /** Motivos de "sin entrada" (no es un error: simplemente no hay señal ahora). */
-export type NoEntryCode = 'regime_not_trending' | 'no_pullback';
+export type NoEntryCode = 'regime_not_trending' | 'daily_trend_against' | 'daily_trend_none' | 'daily_trend_no_data' | 'no_pullback';
 
 /** Motivos de rechazo propios, además de los de `calculatePositionSize`. */
 export type DcaRejectionCode = RejectionCode | 'insufficient_candles' | 'stop_too_close' | 'risk_budget';

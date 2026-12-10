@@ -12,7 +12,7 @@ import { armDcaOrders, dcaLevels, dcaStopPrice, dcaTakeProfitPrice } from './lev
 import { clean, snap } from './round.js';
 import { computeStop, type StopLevels } from './stop.js';
 import { candlesProblem } from './validate.js';
-import type { DcaContext, DcaInput, DcaOrder, DcaPlan, DcaRejectionCode, DcaResult } from './types.js';
+import type { DailyTrendReading, DcaContext, DcaInput, DcaOrder, DcaPlan, DcaRejectionCode, DcaResult } from './types.js';
 
 /** Rechazo de un intento con n órdenes DCA. */
 interface Rejection {
@@ -246,6 +246,22 @@ function sideForRegime(regime: Regime): Side | null {
   return null;
 }
 
+/** `no_entry` si la tendencia diaria no acompaña al lado (long con `alcista`, short con `bajista`); `null` si acompaña. */
+function dailyTrendBlock(side: Side, dailyTrend: DailyTrendReading): DcaResult | null {
+  if (dailyTrend === 'sin_datos') {
+    return { status: 'no_entry', code: 'daily_trend_no_data', reason: 'Todavía no hay una lectura válida de la tendencia diaria (faltan días cerrados seguidos): no hay plan de DCA.' };
+  }
+  if (dailyTrend === 'ninguna') {
+    return { status: 'no_entry', code: 'daily_trend_none', reason: 'La tendencia diaria (canal de 50 días) no marca ruptura: no hay plan de DCA.' };
+  }
+  if ((side === 'long') === (dailyTrend === 'alcista')) return null;
+  return {
+    status: 'no_entry',
+    code: 'daily_trend_against',
+    reason: `La tendencia diaria es ${dailyTrend}: no se abre un DCA ${side === 'long' ? 'long' : 'short'} en contra de ella.`,
+  };
+}
+
 function reject(code: DcaRejectionCode, reason: string): DcaResult {
   return { status: 'rejected', code, reason };
 }
@@ -255,8 +271,10 @@ function reject(code: DcaRejectionCode, reason: string): DcaResult {
  * Recibe SOLO velas cerradas, de la más vieja a la más nueva (filtrar `k.x === true` le toca a quien llama).
  *
  * - Régimen alcista confirmado: long; bajista confirmado: short; cualquier otro: `no_entry`.
+ * - Tendencia diaria (si `dailyTrendFilter`): el long exige `alcista` y el short `bajista`; si no, `no_entry` (`daily_trend_against` /
+ *   `daily_trend_none` / `daily_trend_no_data`), una vez encontrado el retroceso.
  * - Entrada: retroceso a la zona EMA20-EMA50 de 1h con RSI y vela de confirmación (`detectPullback`).
- * - Stop: el más lejos entre la EMA50 de 4h y el último swing de 4h.
+ * - Stop: el más lejos entre la EMA50 de 4h y el último swing de 4h, alejado hasta `minStopDistancePct` de la entrada si queda más cerca.
  * - Cantidad de órdenes DCA: la mayor entre `minDcaOrders` y `maxDcaOrders` que cumple, a la vez,
  *   mínimos por orden, peor caso <= `worstCaseRiskPct` del capital y stop más allá de la última orden + margen.
  * - Orden k a k ATR de la entrada. Los márgenes (base, DCA 1 = base × m, DCA k = DCA 1 × m^(k−1)) se redondean a 2
@@ -270,7 +288,7 @@ export function buildDcaPlan(
   config: DcaConfig = defaultDcaConfig,
   risk: RiskConfig = defaultRiskConfig,
 ): DcaResult {
-  const { regime, candles1h, candles4h, capital, filters } = input;
+  const { regime, dailyTrend, candles1h, candles4h, capital, filters } = input;
   const side = sideForRegime(regime);
   if (side === null) {
     return { status: 'no_entry', code: 'regime_not_trending', reason: 'El régimen confirmado no es de tendencia: no hay plan de DCA.' };
@@ -293,6 +311,10 @@ export function buildDcaPlan(
   }
   const found: PullbackEntry = pullback.entry;
 
+  // El filtro se mira con el retroceso ya encontrado: así un `daily_trend_*` quiere decir "había setup y la tendencia diaria lo frenó".
+  const trendBlock = config.dailyTrendFilter ? dailyTrendBlock(side, dailyTrend) : null;
+  if (trendBlock !== null) return trendBlock;
+
   const stop = computeStop(side, candles4h, config, filters);
   const adx4h = at(adx(candles4h, config.adxPeriod), candles4h.length - 1);
   if (stop === null || Number.isNaN(adx4h)) {
@@ -307,7 +329,10 @@ export function buildDcaPlan(
   }
   // Los campos de la app llevan `fieldPctDecimals` decimales: todo se calcula desde esos valores ya redondeados.
   const fieldStep = 10 ** -config.fieldPctDecimals;
-  const stopPct = snap(Math.abs(entry - stop.stopPrice) / entry, fieldStep, config.fieldPctDecimals, 'down');
+  // El stop de la regla se aleja hasta `minStopDistancePct` (redondeado hacia afuera al paso del campo); nunca se acerca.
+  const ruleStopPct = snap(Math.abs(entry - stop.stopPrice) / entry, fieldStep, config.fieldPctDecimals, 'down');
+  const minStopPct = snap(config.minStopDistancePct, fieldStep, config.fieldPctDecimals, 'up');
+  const stopPct = Math.max(ruleStopPct, minStopPct);
   const fieldStopPrice = dcaStopPrice(side, entry, stopPct, filters);
   if (wrongSide(fieldStopPrice)) {
     return reject('invalid_stop', `El Stop Loss % (${stopPct}) redondeado a ${config.fieldPctDecimals} decimales deja el stop sobre la entrada.`);

@@ -47,7 +47,13 @@ const VARIANTS_FILE = 'variants.jsonl';
 function configsOf(request: BacktestRequest): StudyConfigs {
   return {
     grid: { ...defaultGridConfig, ...(request.gridRangeCandles === undefined ? {} : { rangeCandles: request.gridRangeCandles }) },
-    dca: { ...defaultDcaConfig, ...(request.dcaTakeProfitPct === undefined ? {} : { takeProfitPct: request.dcaTakeProfitPct }) },
+    dca: {
+      ...defaultDcaConfig,
+      ...(request.dcaTakeProfitPct === undefined ? {} : { takeProfitPct: request.dcaTakeProfitPct }),
+      ...(request.dcaOrders === undefined ? {} : { minDcaOrders: request.dcaOrders.min, maxDcaOrders: request.dcaOrders.max }),
+      ...(request.dcaMinStopPct === undefined ? {} : { minStopDistancePct: request.dcaMinStopPct }),
+      ...(request.dailyTrendFilter === undefined ? {} : { dailyTrendFilter: request.dailyTrendFilter }),
+    },
     risk: defaultRiskConfig,
     backtest: defaultBacktestConfig,
   };

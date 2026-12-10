@@ -100,6 +100,7 @@ describe('loadBacktestData: qué se lee', () => {
     expect(symbol?.candles1d.every((c) => c.interval === '1d' && c.openTime % DAY_MS === 0)).toBe(true);
     expect(symbol?.starts1d.every((s) => s === 0)).toBe(true);
     expect(symbol?.starts1d).toHaveLength(symbol?.candles1d.length ?? -1);
+    expect(symbol?.dailyTrends).toHaveLength(symbol?.candles1d.length ?? -1);
   });
 
   it('con la historia diaria por defecto (200 días) pide más velas de 1d de las que hay y dice qué falta', () => {
@@ -241,6 +242,27 @@ describe('assembleSymbolData', () => {
     expect(data.candles1h).toBe(raw.candles1h);
     expect(data.candles1d).toBe(raw.candles1d);
     expect(data.starts1d).toHaveLength(raw.candles1d.length);
+  });
+
+  it('calcula la tendencia diaria una vez, alineada con las velas de 1d y con la configuración pedida', () => {
+    const raw = rawWith1d();
+    // Cierres 100 planos salvo el día 4 (rompe el máximo de los 2 anteriores) y el día 8 (rompe el mínimo).
+    const closes = raw.candles1d.map((c, i) => ({ ...c, close: i === 4 ? 105 : i === 8 ? 95 : 100, high: i === 4 ? 105 : 101, low: i === 8 ? 95 : 99 }));
+    const data = assembleSymbolData(SYMBOL, { ...raw, candles1d: closes }, fastRegimeConfig, TREND);
+    expect(data.dailyTrends).toHaveLength(closes.length);
+    expect(data.dailyTrends.slice(0, 4)).toEqual(['sin_datos', 'sin_datos', 'ninguna', 'ninguna']); // el canal de 2 días necesita 3 velas seguidas
+    expect(data.dailyTrends.slice(4, 8)).toEqual(['alcista', 'alcista', 'alcista', 'alcista']);
+    expect(data.dailyTrends.slice(8)).toSatisfy((rest: string[]) => rest.every((t) => t === 'bajista'));
+  });
+
+  it('un hueco reinicia el canal: las velas siguientes vuelven a ser sin_datos (no ninguna) hasta tener 3 días seguidos', () => {
+    const raw = rawWith1d();
+    const data = assembleSymbolData(SYMBOL, { ...raw, candles1d: raw.candles1d.filter((_, i) => i !== 6) }, fastRegimeConfig, TREND);
+    expect(data.dailyTrends.slice(3, 9)).toEqual(['ninguna', 'ninguna', 'ninguna', 'sin_datos', 'sin_datos', 'ninguna']);
+  });
+
+  it('sin velas de 1d la serie de tendencia diaria queda vacía', () => {
+    expect(assembleSymbolData(SYMBOL, { ...rawWith1d(), candles1d: [] }, fastRegimeConfig, TREND).dailyTrends).toEqual([]);
   });
 
   it('marca el tramo nuevo después de un hueco en las velas de 1d', () => {

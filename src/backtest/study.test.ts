@@ -221,6 +221,28 @@ describe('runSingle', () => {
     expect(run.dcaDetail.stoppedAllFilled).toBe(1);
   });
 
+  it('corre también con los costos de estrés y los devuelve en costsX2: mismas operaciones, más comisiones y menos expectativa', () => {
+    const run = runSingle(scenario.data, requestFor(scenario.days, ['dca']), baseConfigs, 'fixed');
+    expect(run.costsX2.params).toEqual(run.params);
+    expect(run.costsX2.metrics.all.n).toBeGreaterThan(0);
+    expect(run.costsX2.metrics.all.feesUsdt).toBeGreaterThan(run.metrics.all.feesUsdt);
+    expect(run.costsX2.metrics.all.expectancyUsdt).toBeLessThan(run.metrics.all.expectancyUsdt);
+    expect(run.costsX2.metrics.all.expectancyR).toBeLessThan(run.metrics.all.expectancyR);
+  });
+
+  it('el multiplicador de estrés sale de la configuración (×3 cobra más comisiones que ×2)', () => {
+    const req = requestFor(scenario.days, ['dca']);
+    const x2 = runSingle(scenario.data, req, baseConfigs, 'fixed');
+    const x3 = runSingle(scenario.data, req, { ...baseConfigs, backtest: { ...baseConfigs.backtest, stressCostMultiplier: 3 } }, 'fixed');
+    expect(x3.costsX2.metrics.all.feesUsdt).toBeGreaterThan(x2.costsX2.metrics.all.feesUsdt);
+    expect(x3.metrics.all).toEqual(x2.metrics.all);
+  });
+
+  it('el resumen trae los sin setup por la tendencia diaria (vacío si la tendencia acompaña)', () => {
+    const run = runSingle(scenario.data, requestFor(scenario.days, ['dca']), baseConfigs, 'fixed');
+    expect(run.noSetups).toEqual({});
+  });
+
   it('falla si falta el dato de un par', () => {
     expect(() => runSingle(scenario.data, { ...request, symbols: ['ETHUSDT'] }, baseConfigs, 'fixed')).toThrow();
   });

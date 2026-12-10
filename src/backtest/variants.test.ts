@@ -8,7 +8,7 @@ import { defaultRiskConfig } from '../config/risk.js';
 import type { StudyConfigs } from './study.js';
 import { countVariants, parseVariantLines, variantLine, variantRecordOf, type VariantRecord } from './variants.js';
 
-const configs: StudyConfigs = { grid: defaultGridConfig, dca: defaultDcaConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
+const configs: StudyConfigs = { grid: defaultGridConfig, dca: { ...defaultDcaConfig, minDcaOrders: 1 }, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
 const AT = Date.UTC(2026, 11, 9, 12, 0, 0);
 
 function record(over: Partial<VariantRecord>): VariantRecord {
@@ -21,15 +21,25 @@ describe('variantRecordOf', () => {
   it('en el estudio cuenta todos los candidatos de cada estrategia', () => {
     const r = variantRecordOf(run, configs, AT);
     expect(r.tried).toEqual({ dca: 4, grid: 3 });
-    expect(r.params).toEqual({ dcaTakeProfitCandidates: [0.01, 0.015, 0.02, 0.03], gridRangeCandidates: [30, 40, 50] });
+    expect(r.params).toEqual({ dcaTakeProfitCandidates: [0.01, 0.015, 0.02, 0.03], dailyTrendFilter: true, minStopDistancePct: 0.03, dcaOrders: { min: 1, max: 2 }, gridRangeCandidates: [30, 40, 50] });
     expect(r.at).toBe('2026-12-09T12:00:00.000Z');
   });
 
   it('en la corrida suelta cuenta una variante con el valor pedido y solo de las estrategias corridas', () => {
-    const custom = { ...configs, dca: { ...defaultDcaConfig, takeProfitPct: 0.02 } };
+    const custom = { ...configs, dca: { ...defaultDcaConfig, minDcaOrders: 1, takeProfitPct: 0.02 } };
     const r = variantRecordOf({ ...run, strategies: ['dca'], mode: 'single', capital: 'ladder' }, custom, AT);
     expect(r.tried).toEqual({ dca: 1 });
-    expect(r.params).toEqual({ capital: 'ladder', dcaTakeProfitPct: 0.02 });
+    expect(r.params).toEqual({ capital: 'ladder', dcaTakeProfitPct: 0.02, dailyTrendFilter: true, minStopDistancePct: 0.03, dcaOrders: { min: 1, max: 2 } });
+  });
+
+  it('registra las órdenes, el stop mínimo y el filtro diario de la base y de las ajustadas, y una línea vieja sin ellos se sigue leyendo', () => {
+    const single = { ...run, strategies: ['dca'] as const, mode: 'single' as const, capital: 'fixed' as const };
+    const fixed = { ...configs, dca: { ...defaultDcaConfig, minDcaOrders: 1, maxDcaOrders: 1 } };
+    expect(variantRecordOf(single, fixed, AT).params).toMatchObject({ dcaOrders: { min: 1, max: 1 }, dailyTrendFilter: true, minStopDistancePct: 0.03 });
+    const base = { ...configs, dca: { ...defaultDcaConfig, minDcaOrders: 2, maxDcaOrders: 5, minStopDistancePct: 0, dailyTrendFilter: false } };
+    expect(variantRecordOf(single, base, AT).params).toMatchObject({ dcaOrders: { min: 2, max: 5 }, dailyTrendFilter: false, minStopDistancePct: 0 });
+    const old = record({ params: { capital: 'fixed', dcaTakeProfitPct: 0.015 } });
+    expect(parseVariantLines(variantLine(old))).toEqual([old]);
   });
 });
 
