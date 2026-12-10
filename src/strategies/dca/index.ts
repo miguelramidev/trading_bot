@@ -6,6 +6,7 @@ export { detectPullback, type PullbackEntry, type PullbackResult } from './entry
 export { computeStop, type StopLevels } from './stop.js';
 export type {
   BinanceDcaFields,
+  DailyTrendReading,
   DcaBar,
   DcaCloseDecision,
   DcaContext,

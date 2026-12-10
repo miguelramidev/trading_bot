@@ -15,12 +15,14 @@ describe('parseDcaConfig: valores por defecto', () => {
       rsiShortMin: 50,
       rsiShortMax: 60,
       touchLookbackCandles: 3,
-      minDcaOrders: 2,
-      maxDcaOrders: 5,
+      minDcaOrders: 1,
+      maxDcaOrders: 2,
       amountMultiplier: 1.5,
       takeProfitPct: 0.015,
       stopEmaPeriod: 50,
       swingCandles: 10,
+      dailyTrendFilter: true,
+      minStopDistancePct: 0.03,
       minStopBeyondLastDcaAtr: 0.5,
       worstCaseRiskPct: 0.05,
       adxPeriod: 14,
@@ -66,17 +68,27 @@ describe('parseDcaConfig: topes duros', () => {
     expect(() => parseDcaConfig({ worstCaseRiskPct: -0.01 })).toThrow(/worstCaseRiskPct/);
   });
 
-  it('maxDcaOrders acepta de 2 a 5 y rechaza 6, 1 y decimales', () => {
+  it('maxDcaOrders acepta de 1 a 5 y rechaza 0 (Binance exige al menos una orden DCA), 6 y decimales', () => {
     expect(parseDcaConfig({ maxDcaOrders: 5 }).maxDcaOrders).toBe(5);
-    expect(parseDcaConfig({ maxDcaOrders: 2 }).maxDcaOrders).toBe(2);
+    expect(parseDcaConfig({ minDcaOrders: 1, maxDcaOrders: 1 }).maxDcaOrders).toBe(1);
+    expect(() => parseDcaConfig({ maxDcaOrders: 0 })).toThrow(/maxDcaOrders/);
     expect(() => parseDcaConfig({ maxDcaOrders: 6 })).toThrow(/maxDcaOrders/);
-    expect(() => parseDcaConfig({ maxDcaOrders: 1 })).toThrow(/maxDcaOrders/);
     expect(() => parseDcaConfig({ maxDcaOrders: 3.5 })).toThrow(/maxDcaOrders/);
   });
 
-  it('minDcaOrders rechaza 1 y 6', () => {
-    expect(() => parseDcaConfig({ minDcaOrders: 1 })).toThrow(/minDcaOrders/);
+  it('minDcaOrders acepta de 1 a 5 y rechaza 0 (mínimo de Binance), -1, 6 y decimales', () => {
+    expect(parseDcaConfig({ minDcaOrders: 1 }).minDcaOrders).toBe(1);
+    expect(() => parseDcaConfig({ minDcaOrders: 0 })).toThrow(/minDcaOrders/);
+    expect(() => parseDcaConfig({ minDcaOrders: -1 })).toThrow(/minDcaOrders/);
     expect(() => parseDcaConfig({ minDcaOrders: 6 })).toThrow(/minDcaOrders/);
+    expect(() => parseDcaConfig({ minDcaOrders: 1.5 })).toThrow(/minDcaOrders/);
+  });
+
+  it('minStopDistancePct acepta de 0 a 0,2 y rechaza negativos y más de 0,2', () => {
+    expect(parseDcaConfig({ minStopDistancePct: 0 }).minStopDistancePct).toBe(0);
+    expect(parseDcaConfig({ minStopDistancePct: 0.2 }).minStopDistancePct).toBe(0.2);
+    expect(() => parseDcaConfig({ minStopDistancePct: -0.01 })).toThrow(/minStopDistancePct/);
+    expect(() => parseDcaConfig({ minStopDistancePct: 0.21 })).toThrow(/minStopDistancePct/);
   });
 
   it('takeProfitPct rechaza 0, negativos y más de 0,2', () => {

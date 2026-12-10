@@ -14,7 +14,7 @@ Esta aclaración sale en la consola y en el JSON (`whatItMeasures`).
 
 ## 1. Preparar los datos
 
-Hacen falta velas de 1h, 4h y 1d, el funding histórico y los filtros de los pares. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo), el funding desde `from − 24 h` y las velas de 1d desde `from − 200 días` (`historyDays` de `src/config/trend.ts`: calentamiento del filtro de tendencia diaria, que necesita 51 días y deja el estado asentado). Con `--from 2024-12-01`:
+Hacen falta velas de 1h, 4h y 1d, el funding histórico y los filtros de los pares. Las de 1d también las necesita el DCA (TB-32): decide con la tendencia diaria del último día cerrado, calculada una vez por par al cargar los datos (`dailyTrends` en `SymbolData`), y sin días cerrados no hay plan. El backtest lee las velas desde `from − 1000 velas de 4h` (unos 167 días: la misma historia que carga el bot en vivo), el funding desde `from − 24 h` y las velas de 1d desde `from − 200 días` (`historyDays` de `src/config/trend.ts`: calentamiento del filtro de tendencia diaria, que necesita 51 días y deja el estado asentado). Con `--from 2024-12-01`:
 
 ```bash
 pnpm candles:sync --from 2024-06-14
@@ -44,18 +44,35 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 | `--to` | Último día, inclusive. Nunca pasa de la última vela de 4h cerrada | obligatoria |
 | `--mode` | `study` (estudio completo) o `single` (una sola corrida) | `study` |
 | `--dca-tp` | Take profit del DCA (fracción, por ejemplo `0.02`). Solo con `--mode single`. Se valida con los mismos límites que `src/config/dca.ts` | `dca.takeProfitPct` (0.015) |
+| `--dca-orders` | Órdenes DCA: un número `n` (cantidad exacta, de 1 a 5; Binance no acepta 0 órdenes DCA: fija `minDcaOrders` y `maxDcaOrders` en `n`) o un rango `<min>-<max>` (por ejemplo `2-5`: el asesor elige la mayor cantidad en ese rango). Solo con `--mode single` y con el DCA entre las estrategias | el asesor elige entre `minDcaOrders` (1) y `maxDcaOrders` (2) |
+| `--dca-min-stop` | Distancia mínima del stop a la entrada del DCA (fracción; `0` la desactiva). Solo con `--mode single` y con el DCA | `dca.minStopDistancePct` (0.03) |
+| `--daily-filter` | `on` u `off`: el filtro de tendencia diaria del DCA. Solo con `--mode single` y con el DCA | `on` (`dca.dailyTrendFilter`) |
 | `--grid-range` | Rango del Grid en velas de 4h (30 a 50). Solo con `--mode single` | `grid.rangeCandles` (40) |
 | `--capital` | `fixed` o `ladder`. Solo con `--mode single` | `fixed` |
 | `--help`, `-h` | Muestra el uso y termina | |
 
 **Grid en pausa (TB-28).** El Futures Grid neutral está pausado por configuración (`enabled: false` en `src/config/grid.ts`; ver `docs/strategy.md`, sección 2). `--strategy all` corre solo DCA. `--strategy grid` sigue disponible para estudiarlo: el motor habilita el Grid cuando se lo pide. `--grid-range` da error si el Grid no está entre las estrategias. Se reabre solo con evidencia neta de costos.
 
-- **Modo estudio** (el normal): el estudio completo de la sección 3. Con `--dca-tp`, `--grid-range` o `--capital` da error.
+- **Modo estudio** (el normal): el estudio completo de la sección 3. Con `--dca-tp`, `--dca-orders`, `--dca-min-stop`, `--daily-filter`, `--grid-range` o `--capital` da error.
 - **Modo suelto** (`--mode single`): una sola corrida sobre `[from, to]` con la configuración, o con los valores que pases. Sirve para depurar o mirar un caso:
 
 ```bash
 pnpm backtest --strategy dca --symbol SOLUSDT --from 2025-01-01 --to 2025-06-30 --mode single --dca-tp 0.02
 ```
+
+**Ojo con el protocolo (sección 7 de esta guía):** cada corrida, de cualquier modo, es una variante y se cuenta en `variants.jsonl`. Ese ejemplo es solo de sintaxis: copiarlo suma una variante que ninguna hipótesis previó. Las corridas que valen para decidir son las de la hipótesis de TB-32 (`docs/validation/hypotheses/`), con **su período y su TP**: copiá los comandos de ahí. Correr el DCA sin `--dca-orders` (con 1 a 2 órdenes y el resto de la config) es **otra variante**, distinta de las de la hipótesis.
+
+Las tres variantes que se corren (la 2, de 0 órdenes DCA, no se corre: Binance exige al menos una orden), una corrida por comando, con el período y el TP de la hipótesis; **la hipótesis se commitea antes de correrlas**:
+
+```bash
+# base: el DCA de antes (2 a 5 órdenes, sin stop mínimo, sin filtro diario)
+pnpm backtest --strategy dca --symbol all --from 2024-12-01 --to 2026-11-30 --mode single --dca-tp 0.03 --dca-orders 2-5 --dca-min-stop 0 --daily-filter off
+# ajustadas (filtro diario y stop mínimo de 3%, por defecto)
+pnpm backtest --strategy dca --symbol all --from 2024-12-01 --to 2026-11-30 --mode single --dca-tp 0.03 --dca-orders 1
+pnpm backtest --strategy dca --symbol all --from 2024-12-01 --to 2026-11-30 --mode single --dca-tp 0.03 --dca-orders 2
+```
+
+**Qué muestra el modo suelto.** La corrida con los costos normales y la misma con costos de estrés ×2 (`backtest.stressCostMultiplier`, como la validación del estudio): la tabla "Con costos de estrés" de la consola muestra n, Exp. USDT y Exp. R; la significancia (t) con esos costos está solo en el JSON (`costsX2.significance`). También cuenta los "sin setup" por la tendencia diaria (`noSetups` en el JSON; "Sin setup por la tendencia diaria" en la consola): `daily_trend_against` (en contra), `daily_trend_none` (no hubo ruptura del canal) y `daily_trend_no_data` (sin días cerrados o canal sin completar tras un hueco). No son señales emitidas ni rechazos de `risk/`; se cuenta una por cada vela de 1h con el retroceso ya encontrado, así que una misma oportunidad puede sumar varias horas. Con `--daily-filter off` quedan en cero.
 
 Códigos de salida: **0** si terminó (aunque una estrategia no se apruebe); **1** si hay un argumento inválido, faltan datos o el período es demasiado corto para partirlo en 70/30 (hace falta al menos un día en cada tramo).
 

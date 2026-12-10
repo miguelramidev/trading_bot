@@ -31,6 +31,7 @@ function realPlan(side: 'long' | 'short', capital = 200): DcaPlan {
   const long = side === 'long';
   const result = buildDcaPlan({
     regime: long ? 'tendencia_alcista' : 'tendencia_bajista',
+    dailyTrend: long ? 'alcista' : 'bajista',
     candles1h: long ? hourlySeries({ pullbackBars: 6 }) : mirror(hourlySeries({ pullbackBars: 6 })),
     candles4h: long ? fourHourSeries() : mirror(fourHourSeries()),
     capital,

@@ -79,7 +79,7 @@ describe('studyJson', () => {
 
   it('resume los datos por par con velas, huecos y funding', () => {
     const d = asRecord(asRecord(json['data'])[SYMBOL]);
-    expect(d).toMatchObject({ candles1h: bars.length, candles4h: bars.length / 4, candles1d: 0, fundingRows: 0, fundingMarkFallbacks: 0, fundingGaps: [] });
+    expect(d).toMatchObject({ candles1h: bars.length, candles4h: bars.length / 4, candles1d: data[SYMBOL].candles1d.length, fundingRows: 0, fundingMarkFallbacks: 0, fundingGaps: [] });
     expect(d['historyFrom']).toBe('2024-01-01T00:00:00.000Z');
     expect(d['candleGaps']).toEqual({ '1h': [], '4h': [], '1d': [] });
   });
@@ -248,6 +248,39 @@ describe('singleJson', () => {
     expect(asRecord(json['run'])['capitalMode']).toBe('fixed');
     expect(json).not.toHaveProperty('split');
     expect(JSON.parse(JSON.stringify(json))).toEqual(json);
+  });
+});
+
+describe('corrida suelta: costos de estrés y sin setup (TB-32)', () => {
+  const run = runSingle(data, { ...request, strategies: ['dca'] }, defaults, 'fixed');
+
+  it('el JSON trae la corrida con costos x2 y su significancia en R', () => {
+    const json = singleJson(run, metaFor(defaults, 'single'));
+    const stress = asRecord(json['costsX2']);
+    expect(asRecord(asRecord(asRecord(stress['run'])['metrics'])['all'])['expectancyR']).toBe(run.costsX2.metrics.all.expectancyR);
+    expect(asRecord(stress['significance'])).toHaveProperty('meanR');
+    expect(asRecord(stress['significance'])['n']).toBe(run.costsX2.metrics.all.n);
+    expect(asRecord(json['run'])).not.toHaveProperty('costsX2');
+  });
+
+  it('la consola muestra la expectativa en R con costos x2 junto a la de costos normales', () => {
+    const text = renderSingle(run, protocol);
+    expect(text).toContain('== Con costos de estrés (x2: comisión, deslizamiento) ==');
+    expect(text).toContain(run.costsX2.metrics.all.expectancyR.toFixed(3));
+    expect(text).toContain('Exp. R');
+  });
+
+  it('el JSON y la consola cuentan los sin setup por código, sin sumarlos a las emitidas', () => {
+    const withNoSetups = { ...run, noSetups: { daily_trend_against: 12, daily_trend_none: 3, daily_trend_no_data: 1 } };
+    expect(asRecord(runReportJson(withNoSetups))['noSetups']).toEqual(withNoSetups.noSetups);
+    const text = renderSingle({ ...withNoSetups, costsX2: run.costsX2 }, protocol);
+    expect(text).toContain('Sin setup por la tendencia diaria');
+    expect(text).toContain('daily_trend_against 12, daily_trend_none 3, daily_trend_no_data 1');
+    expect(text).toContain(`emitidas ${run.signals.emitted},`);
+  });
+
+  it('sin sin-setup la consola dice "ninguno"', () => {
+    expect(renderSingle(run, protocol)).toContain('una por vela de 1h con retroceso): ninguno');
   });
 });
 

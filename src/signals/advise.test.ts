@@ -56,6 +56,7 @@ function gridInput(overrides: Partial<AdviseInput> = {}): AdviseInput {
     candles1h: [],
     candles4h: flat4h(),
     regime: reading('lateral'),
+    dailyTrend: 'ninguna',
     fundingRate: 0.0001,
     filters: solFilters,
     capital: 20,
@@ -74,6 +75,7 @@ function dcaInput(side: 'long' | 'short' = 'long', overrides: Partial<AdviseInpu
     candles1h: toCandles(long ? h1 : mirror(h1), '1h', 3_600_000),
     candles4h: toCandles(long ? h4 : mirror(h4), '4h', 14_400_000),
     regime: reading(long ? 'tendencia_alcista' : 'tendencia_bajista'),
+    dailyTrend: long ? 'alcista' : 'bajista',
     fundingRate: 0.0001,
     filters: solFilters,
     capital: 200,
@@ -123,6 +125,38 @@ describe('advise: none', () => {
     for (const r of ['lateral', 'dudoso'] as const) {
       expect(advise(dcaInput('long', { regime: reading(r) }))).toEqual({ kind: 'none', code: 'regime_not_trending' });
     }
+  });
+
+  it('dca long con tendencia diaria bajista o sin tendencia: none con motivo, no cuenta como señal ni como rechazo', () => {
+    const against = advise(dcaInput('long', { dailyTrend: 'bajista' }));
+    expect(against).toMatchObject({ kind: 'none', code: 'daily_trend_against' });
+    expect(against.kind === 'none' && against.reason).toMatch(/bajista/);
+    const none = advise(dcaInput('long', { dailyTrend: 'ninguna' }));
+    expect(none).toMatchObject({ kind: 'none', code: 'daily_trend_none' });
+    expect(none.kind === 'none' && none.reason).toMatch(/tendencia diaria/);
+  });
+
+  it('dca short con tendencia diaria alcista o sin tendencia: none con motivo', () => {
+    expect(advise(dcaInput('short', { dailyTrend: 'alcista' }))).toMatchObject({ kind: 'none', code: 'daily_trend_against' });
+    expect(advise(dcaInput('short', { dailyTrend: 'ninguna' }))).toMatchObject({ kind: 'none', code: 'daily_trend_none' });
+  });
+
+  it('la tendencia diaria no afecta al grid', () => {
+    for (const dailyTrend of ['alcista', 'bajista', 'ninguna'] as const) {
+      expect(advise(gridInput({ configs: { grid: enabledGrid, dca: defaultDcaConfig, risk: defaultRiskConfig }, dailyTrend })).kind).toBe('signal');
+    }
+  });
+
+  it('dca con sin_datos (canal diario sin completar): none/daily_trend_no_data con motivo', () => {
+    const advice = advise(dcaInput('long', { dailyTrend: 'sin_datos' }));
+    expect(advice).toMatchObject({ kind: 'none', code: 'daily_trend_no_data' });
+    expect(advice.kind === 'none' && advice.reason).toMatch(/tendencia diaria/);
+  });
+
+  it('con el filtro diario apagado en la config el dca ignora la tendencia diaria', () => {
+    const configs = { grid: defaultGridConfig, dca: { ...defaultDcaConfig, dailyTrendFilter: false }, risk: defaultRiskConfig };
+    expect(advise(dcaInput('long', { dailyTrend: 'bajista', configs })).kind).toBe('signal');
+    expect(advise(dcaInput('short', { dailyTrend: 'sin_datos', configs })).kind).toBe('signal');
   });
 
   it('dca sin retroceso: no_pullback', () => {

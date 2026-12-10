@@ -121,22 +121,64 @@ export function toCandle(bar: Bar, symbol: string, interval: '1h' | '4h'): Candl
   };
 }
 
-/** Datos crudos de un par a partir de velas de 1h (las de 4h se agregan). */
-export function rawFrom1h(symbol: string, bars1h: readonly Bar[], funding: readonly FundingRateRow[] = []): RawSymbolData {
+const DAY_MS = INTERVAL_MS['1d'];
+
+/** Velas de 1d seguidas desde `firstDayStart` (00:00 UTC), una por cierre; el máximo y el mínimo quedan a ±0,1 del cierre. */
+export function dailyCandles(symbol: string, firstDayStart: number, closes: readonly number[]): Candle[] {
+  return closes.map((close, i) => ({
+    symbol,
+    interval: '1d',
+    openTime: firstDayStart + i * DAY_MS,
+    closeTime: firstDayStart + (i + 1) * DAY_MS - 1,
+    open: close,
+    high: close + 0.1,
+    low: close - 0.1,
+    close,
+    volume: 1,
+    quoteVolume: 1,
+    trades: 1,
+  }));
+}
+
+/**
+ * Velas de 1d que dan tendencia diaria `alcista` en todo el escenario: cada cierre rompe el máximo de los 50 días anteriores.
+ * Empieza 60 días antes del primer día de `bars1h` (para tener la lectura desde el primer día) y llega al último día con velas.
+ */
+export function risingDailyCandles(symbol: string, bars1h: readonly Bar[]): Candle[] {
+  const first = bars1h[0];
+  const last = bars1h[bars1h.length - 1];
+  if (first === undefined || last === undefined) return [];
+  const firstDay = Math.floor(first.openTime / DAY_MS) * DAY_MS - 60 * DAY_MS;
+  const days = Math.floor((last.openTime - firstDay) / DAY_MS) + 1;
+  return dailyCandles(symbol, firstDay, Array.from({ length: days }, (_, i) => 50 + i * 0.5));
+}
+
+/** Datos crudos de un par a partir de velas de 1h (las de 4h se agregan). Las de 1d, por defecto, dan tendencia diaria alcista. */
+export function rawFrom1h(
+  symbol: string,
+  bars1h: readonly Bar[],
+  funding: readonly FundingRateRow[] = [],
+  candles1d: readonly Candle[] = risingDailyCandles(symbol, bars1h),
+): RawSymbolData {
   return {
     filters: testFilters(symbol),
     filtersFetchedAt: T0,
     candles1h: bars1h.map((b) => toCandle(b, symbol, '1h')),
     candles4h: aggregate4h(bars1h).map((b) => toCandle(b, symbol, '4h')),
-    candles1d: [],
+    candles1d,
     funding,
     candleGaps: { '1h': [], '4h': [], '1d': [] },
     fundingGaps: [],
   };
 }
 
-export function symbolDataFrom1h(symbol: string, bars1h: readonly Bar[], funding: readonly FundingRateRow[] = []): SymbolData {
-  return assembleSymbolData(symbol, rawFrom1h(symbol, bars1h, funding), fastRegimeConfig);
+export function symbolDataFrom1h(
+  symbol: string,
+  bars1h: readonly Bar[],
+  funding: readonly FundingRateRow[] = [],
+  candles1d?: readonly Candle[],
+): SymbolData {
+  return assembleSymbolData(symbol, rawFrom1h(symbol, bars1h, funding, candles1d), fastRegimeConfig);
 }
 
 /** `count` velas de 1h planas (mecha de ±0,1) a continuación de `bars`, al precio de su último cierre. */

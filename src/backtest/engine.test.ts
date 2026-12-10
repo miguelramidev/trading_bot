@@ -13,6 +13,7 @@ import {
   FOUR_HOURS_MS,
   T0,
   cycleBars,
+  dailyCandles,
   fastRegimeConfig,
   flatAfter,
   rawFrom1h,
@@ -559,5 +560,164 @@ describe('Futures Grid neutral', () => {
     const result = runBars(cycleBars([FIRST]), { strategies: ['grid'] });
     expect(result.signals).toEqual([]);
     expect(result.trades).toEqual([]);
+  });
+});
+
+describe('filtro de tendencia diaria (TB-32)', () => {
+  const DAY = 24 * HOUR_MS;
+  /** Los días de las velas de 1d empiezan 60 días antes de T0 (índice 0 = día −60). */
+  const DAYS_BEFORE = 60;
+  /** La señal del escenario del borde sale en T = 2024-01-14 00:00 UTC, justo cuando cierra el día 12 (el 13 de enero). */
+  const EDGE: Cycle = { trend: 305, pullback: 6, after: 'tp' };
+  const EDGE_T = H(312);
+
+  /** 74 cierres diarios planos en 100 (sin ruptura: `ninguna`) con los cierres pedidos en el día `d` (0 = 1 de enero). */
+  function dailyWith(changes: Record<number, number>) {
+    const closes = Array.from({ length: DAYS_BEFORE + 14 }, (_, i) => changes[i - DAYS_BEFORE] ?? 100);
+    return dailyCandles(SYMBOL, T0 - DAYS_BEFORE * DAY, closes);
+  }
+
+  function runWithDaily(bars: readonly Bar[], candles1d: ReturnType<typeof dailyWith>): RunResult {
+    return runBacktest({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars, [], candles1d) }, specFor(bars));
+  }
+
+  it('con tendencia diaria alcista toma el long (el escenario base)', () => {
+    const bars = cycleBars([FIRST]);
+    expect(runWithDaily(bars, dailyWith({ 5: 105 })).signals).toEqual([{ t: SIGNAL_T, strategy: 'dca', symbol: SYMBOL, outcome: 'taken' }]);
+  });
+
+  it('con tendencia diaria bajista no hay señal, ni rechazo ni operación: el setup no existe', () => {
+    const bars = cycleBars([FIRST]);
+    const result = runWithDaily(bars, dailyWith({ 5: 95 }));
+    expect(result.signals).toEqual([]);
+    expect(result.trades).toEqual([]);
+  });
+
+  it('sin tendencia diaria (sin ruptura del canal) no hay señal', () => {
+    const bars = cycleBars([FIRST]);
+    const result = runWithDaily(bars, dailyWith({}));
+    expect(result.signals).toEqual([]);
+    expect(result.trades).toEqual([]);
+  });
+
+  it('sin velas diarias no hay señal (ninguna)', () => {
+    const bars = cycleBars([FIRST]);
+    expect(runWithDaily(bars, []).signals).toEqual([]);
+  });
+
+  it('a las 00:00 UTC exactas cuenta el día que acaba de cerrar: la ruptura alcista del día 12 habilita la señal de T = 00:00 del día 13', () => {
+    const bars = cycleBars([EDGE]);
+    const result = runWithDaily(bars, dailyWith({ 12: 105 }));
+    expect(result.signals).toEqual([{ t: EDGE_T, strategy: 'dca', symbol: SYMBOL, outcome: 'taken' }]);
+    expect(onlyTrade(result).openedAt).toBe(EDGE_T);
+  });
+
+  it('el día en curso nunca cuenta: una ruptura alcista del día 13 (todavía abierto en T) no habilita la señal', () => {
+    const bars = cycleBars([EDGE]);
+    const result = runWithDaily(bars, dailyWith({ 13: 105 }));
+    expect(result.signals).toEqual([]);
+    expect(result.trades).toEqual([]);
+  });
+
+  it('la ruptura bajista del día 12, cerrada en T, ya frena el long en T', () => {
+    const bars = cycleBars([EDGE]);
+    const result = runWithDaily(bars, dailyWith({ 5: 105, 12: 95 }));
+    expect(result.signals).toEqual([]);
+  });
+
+  it('la ruptura bajista del día 13, que todavía no cerró, no frena el long en T', () => {
+    const bars = cycleBars([EDGE]);
+    const result = runWithDaily(bars, dailyWith({ 5: 105, 13: 95 }));
+    expect(result.signals).toEqual([{ t: EDGE_T, strategy: 'dca', symbol: SYMBOL, outcome: 'taken' }]);
+  });
+
+  it('cambiar las velas diarias posteriores a T no cambia la señal tomada en T', () => {
+    const bars = cycleBars([EDGE]);
+    const a = runWithDaily(bars, dailyWith({ 12: 105 }));
+    const b = runWithDaily(bars, dailyWith({ 12: 105, 13: 50 }));
+    expect(b.signals).toEqual(a.signals);
+  });
+});
+
+describe('sin setup por la tendencia diaria: se cuentan por código sin ser señales (TB-32)', () => {
+  const DAY = 24 * HOUR_MS;
+  const bars = cycleBars([FIRST]);
+  /** Cierres diarios planos en 100 desde 60 días antes de T0, con los cambios pedidos por día (0 = 1 de enero). */
+  function daily(changes: Record<number, number>, length = 74) {
+    return dailyCandles(SYMBOL, T0 - 60 * DAY, Array.from({ length }, (_, i) => changes[i - 60] ?? 100));
+  }
+  const runDaily = (candles1d: ReturnType<typeof daily>): RunResult =>
+    runBacktest({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars, [], candles1d) }, specFor(bars));
+
+  it('con la tendencia diaria en contra cuenta daily_trend_against y no emite señales', () => {
+    const result = runDaily(daily({ 5: 95 }));
+    expect(result.noSetups['daily_trend_against']).toBeGreaterThan(0);
+    expect(Object.keys(result.noSetups)).toEqual(['daily_trend_against']);
+    expect(result.signals).toEqual([]);
+  });
+
+  it('sin ruptura del canal cuenta daily_trend_none', () => {
+    const result = runDaily(daily({}));
+    expect(result.noSetups['daily_trend_none']).toBeGreaterThan(0);
+    expect(Object.keys(result.noSetups)).toEqual(['daily_trend_none']);
+    expect(result.signals).toEqual([]);
+  });
+
+  it('sin velas diarias, o con el canal sin completar, cuenta daily_trend_no_data y no daily_trend_none', () => {
+    expect(Object.keys(runDaily([]).noSetups)).toEqual(['daily_trend_no_data']);
+    // solo 30 días antes de T0: el canal de 50 días no tiene lectura todavía
+    const short = dailyCandles(SYMBOL, T0 - 30 * DAY, Array.from({ length: 44 }, () => 100));
+    expect(Object.keys(runDaily(short).noSetups)).toEqual(['daily_trend_no_data']);
+  });
+
+  it('un hueco en las velas diarias reinicia el canal: vuelve a ser daily_trend_no_data', () => {
+    const full = daily({ 5: 105 });
+    const withGap = full.filter((_, i) => i !== 70); // día 10 de enero: faltan 51 días seguidos hacia atrás
+    const result = runDaily(withGap);
+    expect(result.noSetups['daily_trend_no_data']).toBeGreaterThan(0);
+    expect(result.signals).toEqual([]);
+  });
+
+  it('con la tendencia a favor no cuenta nada y la señal sale', () => {
+    const result = runDaily(daily({ 5: 105 }));
+    expect(result.noSetups).toEqual({});
+    expect(result.signals).toHaveLength(1);
+  });
+});
+
+describe('DCA con la configuración de antes de TB-32 (2 a 5 órdenes, sin stop mínimo, filtro diario apagado)', () => {
+  const DAY = 24 * HOUR_MS;
+  const bars = cycleBars([FIRST]);
+  const legacy = { ...defaultDcaConfig, minDcaOrders: 2, maxDcaOrders: 5, minStopDistancePct: 0, dailyTrendFilter: false };
+  const legacySpec = (): RunSpec => specFor(bars, { configs: { grid: defaultGridConfig, dca: legacy, risk: defaultRiskConfig } });
+  const withDaily = (closes: number[]): RunResult =>
+    runBacktest({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars, [], dailyCandles(SYMBOL, T0 - 60 * DAY, closes)) }, legacySpec());
+  const flat = Array.from({ length: 74 }, () => 100);
+
+  it('da el mismo resultado con tendencia diaria alcista, bajista, sin ruptura o sin velas: el filtro apagado no la mira', () => {
+    const rising = withDaily(flat.map((c, i) => (i >= 65 ? 105 : c)));
+    const falling = withDaily(flat.map((c, i) => (i >= 65 ? 95 : c)));
+    const none = withDaily(flat);
+    const empty = runBacktest({ [SYMBOL]: symbolDataFrom1h(SYMBOL, bars, [], []) }, legacySpec());
+    expect(rising.trades).toHaveLength(1);
+    expect(falling).toEqual(rising);
+    expect(none).toEqual(rising);
+    expect(empty).toEqual(rising);
+    expect(rising.noSetups).toEqual({});
+  });
+
+  it('con el filtro encendido y la tendencia a favor da lo mismo que apagado (el filtro solo saca operaciones, no cambia las que quedan)', () => {
+    const on = runBacktest(
+      { [SYMBOL]: symbolDataFrom1h(SYMBOL, bars, [], dailyCandles(SYMBOL, T0 - 60 * DAY, flat.map((c, i) => (i >= 65 ? 105 : c)))) },
+      specFor(bars, { configs: { grid: defaultGridConfig, dca: { ...legacy, dailyTrendFilter: true }, risk: defaultRiskConfig } }),
+    );
+    const off = withDaily(flat);
+    expect(on).toEqual(off);
+  });
+
+  it('el plan usa 2 a 5 órdenes con el stop de la regla (sin alejarlo a 3%)', () => {
+    const result = withDaily(flat);
+    expect(result.planStats.dcaAtMin + Object.entries(result.planStats.dcaOrderCountHistogram).filter(([n]) => Number(n) > 2).length).toBeGreaterThan(0);
+    expect(Object.keys(result.planStats.dcaOrderCountHistogram).every((n) => Number(n) >= 2 && Number(n) <= 5)).toBe(true);
   });
 });

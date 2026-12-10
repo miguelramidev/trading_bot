@@ -9,7 +9,7 @@ import type { RegimeReading } from '../regime/detector.js';
 import { evaluateSignal, summarizeDcaPlan, summarizeGridPlan } from '../risk/rules.js';
 import type { RiskSignalSummary, RiskState, RuleRejectionCode, SummaryContext } from '../risk/rules.js';
 import { buildDcaPlan } from '../strategies/dca/plan.js';
-import type { DcaPlan, DcaRejectionCode } from '../strategies/dca/types.js';
+import type { DailyTrendReading, DcaPlan, DcaRejectionCode } from '../strategies/dca/types.js';
 import { planGridNeutral, type GridPlan, type GridRejectionCode } from '../strategies/grid-neutral/plan.js';
 
 /** Entrada de `advise`. */
@@ -21,6 +21,8 @@ export interface AdviseInput {
   candles4h: readonly Candle[];
   /** Lectura de régimen de la última vela de 4h cerrada. */
   regime: RegimeReading;
+  /** Tendencia diaria al instante T (solo días cerrados); la leen el DCA y, más adelante, la estrategia de tendencia. El Grid no la usa. */
+  dailyTrend: DailyTrendReading;
   /** Última tasa de funding conocida en T (fracción por cobro). */
   fundingRate: number;
   filters: SymbolFilters;
@@ -32,7 +34,7 @@ export interface AdviseInput {
 }
 
 /** Motivos de "no hay setup": no cuentan como señal. */
-export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'no_pullback' | 'insufficient_candles' | 'grid_paused';
+export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'daily_trend_against' | 'daily_trend_none' | 'daily_trend_no_data' | 'no_pullback' | 'insufficient_candles' | 'grid_paused';
 
 /** Código de rechazo de la estrategia con el prefijo de las métricas (`grid:min_notional_per_grid`). */
 export type StrategyRejectionCode = `grid:${GridRejectionCode}` | `dca:${DcaRejectionCode}`;
@@ -79,11 +81,15 @@ function planGrid(input: AdviseInput): PlanOutcome {
 function planDca(input: AdviseInput): PlanOutcome {
   const { configs, regime, fundingRate } = input;
   const result = buildDcaPlan(
-    { regime: regime.confirmed, candles1h: input.candles1h, candles4h: input.candles4h, capital: input.capital, filters: input.filters },
+    { regime: regime.confirmed, dailyTrend: input.dailyTrend, candles1h: input.candles1h, candles4h: input.candles4h, capital: input.capital, filters: input.filters },
     configs.dca,
     configs.risk,
   );
-  if (result.status === 'no_entry') return { kind: 'none', code: result.code };
+  if (result.status === 'no_entry') {
+    // Los de la tendencia diaria llevan su motivo (no son una señal ni un rechazo de riesgo); los demás, solo el código.
+    const isDailyTrend = result.code.startsWith('daily_trend_');
+    return isDailyTrend ? { kind: 'none', code: result.code, reason: result.reason } : { kind: 'none', code: result.code };
+  }
   if (result.status === 'rejected') {
     if (result.code === 'insufficient_candles') return { kind: 'none', code: result.code };
     return { kind: 'strategy_rejected', code: `dca:${result.code}`, reason: result.reason };

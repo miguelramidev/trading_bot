@@ -11,9 +11,10 @@ import type { RiskConfig } from '../config/risk.js';
 import { INTERVAL_MS, type Candle, type FundingRateRow } from '../exchange/types.js';
 import { at } from '../indicators/guards.js';
 import type { ClosedTrade, EquityPoint, SignalEvent } from '../metrics/index.js';
+import { lastClosedDailyIndex } from '../regime/daily-trend.js';
 import type { RegimeReading } from '../regime/detector.js';
 import { advise, type Advice } from '../signals/index.js';
-import { shouldCloseDca, type DcaPlan } from '../strategies/dca/index.js';
+import { shouldCloseDca, type DailyTrendReading, type DcaPlan } from '../strategies/dca/index.js';
 import { shouldCloseGrid, type GridPlan } from '../strategies/grid-neutral/index.js';
 import {
   createAccount,
@@ -79,6 +80,12 @@ export interface RunResult {
   trades: BacktestTrade[];
   /** Una por evaluación con setup (y los huecos saltados). */
   signals: SignalEvent[];
+  /**
+   * Evaluaciones con régimen de tendencia que la tendencia diaria frenó, por código (`daily_trend_against`, `daily_trend_none`,
+   * `daily_trend_no_data`). No son señales: no suman a `signals`. Se cuenta una por vela de 1h con retroceso encontrado (el filtro se
+   * mira con el setup ya armado), así que una misma oportunidad puede contar varias horas seguidas.
+   */
+  noSetups: Record<string, number>;
   /** Un punto por vela de 1h (al cierre): capital realizado menos depósitos más resultado no realizado. */
   equity: EquityPoint[];
   planStats: PlanStats;
@@ -130,6 +137,7 @@ interface RunState {
   entries: { symbol: string; plan: GridPlan | DcaPlan; capital: number }[];
   trades: BacktestTrade[];
   signals: SignalEvent[];
+  noSetups: Record<string, number>;
   equity: EquityPoint[];
   planStats: PlanStats;
   entriesDropped: number;
@@ -193,7 +201,10 @@ function countPlan(ctx: Ctx, plan: GridPlan | DcaPlan): void {
 /** Registra el resultado de `advise` y, si es una señal aprobada, deja la entrada programada para la apertura siguiente. */
 function handleAdvice(ctx: Ctx, advice: Advice, symbol: string, strategy: 'grid' | 'dca', T: number): void {
   const { state } = ctx;
-  if (advice.kind === 'none') return;
+  if (advice.kind === 'none') {
+    if (advice.code.startsWith('daily_trend_')) state.noSetups[advice.code] = (state.noSetups[advice.code] ?? 0) + 1;
+    return;
+  }
   if (advice.kind === 'signal') {
     state.signals.push({ t: T, strategy, symbol, outcome: 'taken' });
     state.entries.push({ symbol, plan: advice.plan, capital: signalCapital(state.account) });
@@ -318,6 +329,12 @@ function latestRegime(cursor: Cursor, T: number): { reading: RegimeReading; fres
   return { reading, fresh: last.openTime + H4 === Math.floor(T / H4) * H4 };
 }
 
+/** Tendencia diaria en T: la lectura del último día cerrado hasta T (a las 00:00 UTC exactas cuenta el día que acaba de cerrar), `sin_datos` si no hay. */
+function dailyTrendAtInstant(data: SymbolData, T: number): DailyTrendReading {
+  const index = lastClosedDailyIndex(data.candles1d, T);
+  return data.dailyTrends[index] ?? 'sin_datos';
+}
+
 function windowStart(starts: readonly number[], end: number, history: number): { from: number; crossesGap: boolean } {
   const from = Math.max(0, end - history + 1);
   return { from, crossesGap: (starts[end] ?? 0) > from };
@@ -368,6 +385,7 @@ function evaluate(ctx: Ctx, cursor: Cursor, strategy: 'grid' | 'dca', T: number)
     candles1h: data.candles1h.slice(w1.from, cursor.index + 1),
     candles4h: data.candles4h.slice(w4.from, cursor.closed4h),
     regime: latest.reading,
+    dailyTrend: dailyTrendAtInstant(data, T),
     fundingRate: lastRate,
     filters: data.filters,
     capital: signalCapital(ctx.state.account),
@@ -434,6 +452,7 @@ function newState(spec: RunSpec, rules: AccountRules): RunState {
     entries: [],
     trades: [],
     signals: [],
+    noSetups: {},
     equity: [],
     planStats: { gridsHistogram: {}, gridsAtMin: 0, dcaOrderCountHistogram: {}, dcaAtMin: 0 },
     entriesDropped: 0,
@@ -491,6 +510,7 @@ export function runBacktest(data: BacktestData, spec: RunSpec): RunResult {
   return {
     trades: state.trades,
     signals: state.signals,
+    noSetups: state.noSetups,
     equity: state.equity,
     planStats: state.planStats,
     endReason,

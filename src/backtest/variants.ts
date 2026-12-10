@@ -99,6 +99,10 @@ export function variantRecordOf(run: VariantRun, configs: StudyConfigs, at: numb
     tried['dca'] = study ? configs.backtest.dcaTakeProfitCandidates.length : 1;
     if (study) params['dcaTakeProfitCandidates'] = configs.backtest.dcaTakeProfitCandidates;
     else params['dcaTakeProfitPct'] = configs.dca.takeProfitPct;
+    // Lo que cambia el DCA además del TP: con cuántas órdenes, si el filtro diario está y el stop mínimo (TB-32).
+    params['dailyTrendFilter'] = configs.dca.dailyTrendFilter;
+    params['minStopDistancePct'] = configs.dca.minStopDistancePct;
+    params['dcaOrders'] = { min: configs.dca.minDcaOrders, max: configs.dca.maxDcaOrders };
   }
   if (run.strategies.includes('grid')) {
     tried['grid'] = study ? configs.backtest.gridRangeCandidates.length : 1;
