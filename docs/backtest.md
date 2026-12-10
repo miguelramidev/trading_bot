@@ -96,6 +96,18 @@ Motivos de salida: DCA: `take_profit`, `stop`, `liquidation`, `close_signal`, `e
 
 Los huecos de velas: si la ventana de una evaluación cruza un hueco de 1h o de 4h, no se evalúa y queda como `skipped_gap` (no cuenta como señal).
 
+### Operación directa (sin bot)
+
+- **Entrada a mercado:** se llena en la apertura de la vela siguiente a la decisión, con deslizamiento en contra (el largo compra más caro, el corto vende más barato) y comisión taker. La cantidad sale de `calculatePositionSize` con ese precio (riesgo 2%, filtros del par, apalancamiento máximo 5x). Si `risk/` rechaza, o el take profit está del lado equivocado, no se abre nada.
+- **Entrada con orden límite:** se evalúa en la misma vela en que se pone y en las siguientes. Se llena solo si el precio la atraviesa (`low < precio` en un largo, `high > precio` en un corto; tocarla no alcanza), al precio de la límite y con comisión maker. Si no se llena, queda pendiente y no abre nada; hasta cuándo esperarla lo decide quien la usa. Si la vela abre ya más allá de la límite (compra límite por encima de la apertura, venta por debajo, o gap a través), se ejecuta en el acto: se llena a la apertura como taker, con deslizamiento y sin pasar de la límite. La cantidad queda dimensionada con el precio de llenado de la vela en que se puso la orden.
+- **Vela del llenado:** el stop de esa vela cuenta (pesimista) y el TP no se evalúa.
+- **Stop:** sale a mercado, con comisión taker y deslizamiento. Si la vela abre más allá del stop (gap), sale en la apertura con deslizamiento. Si stop y TP se tocan en la misma vela, gana el stop.
+- **Take profit:** es una orden límite real, así que lleva comisión maker y se llena solo si el precio lo atraviesa. Es distinto del DCA, que supone taker en el TP. Si la vela abre más allá del TP (gap a favor), se llena al precio del TP, sin mejora. Por las comisiones maker, una entrada límite que toca el stop da R ≈ −0,986 y no −1 exacto.
+- **Liquidación:** igual que el DCA. Si la salida (stop, gap o cierre forzado) llega a la liquidación estimada por `risk/`, la pérdida bruta se corta en el margen y el motivo pasa a `liquidation`. El neto es bruto − comisiones + funding. El TP nunca es liquidación.
+- **Funding:** histórico real mientras la posición está abierta (con tasa positiva el largo paga y el corto cobra).
+- **Resultado y R:** bruto, comisiones, funding y neto en USDT, y en R (neto ÷ riesgo planeado). 1R es la pérdida al stop que calcula `risk/` con el precio de entrada real (incluye comisiones). Cierre forzado al final de los datos: a mercado al cierre de la vela, con deslizamiento.
+- **Pendiente para cuando se conecte al motor:** si la vela abre del otro lado del stop, hoy `openDirect` rechaza la entrada (`invalid_stop`), pero una límite que ya estaba pendiente se llena y se cierra en el acto con una pérdida chica. Hay que elegir una sola regla, y la orden límite necesita un vencimiento configurable.
+
 ## 5. Cómo leer el resultado
 
 ### Tabla de consola
