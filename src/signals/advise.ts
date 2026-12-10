@@ -58,13 +58,16 @@ export interface BreakoutAdviseInput extends AdviseBase {
 export type AdviseInput = BotAdviseInput | BreakoutAdviseInput;
 
 /** Motivos de "no hay setup": no cuentan como señal. */
-export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'daily_trend_against' | 'daily_trend_none' | 'daily_trend_no_data' | 'no_pullback' | 'insufficient_candles' | 'grid_paused' | 'no_daily_trend' | 'no_breakout';
+export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'daily_trend_against' | 'daily_trend_none' | 'daily_trend_no_data' | 'no_pullback' | 'insufficient_candles' | 'grid_paused' | 'breakout_archived' | 'no_daily_trend' | 'no_breakout';
 
 /** Código de rechazo de la estrategia con el prefijo de las métricas (`grid:min_notional_per_grid`). */
 export type StrategyRejectionCode = `grid:${GridRejectionCode}` | `dca:${DcaRejectionCode}` | `breakout:${BreakoutRejectionCode}`;
 
 /** Motivo cuando el Grid está pausado por configuración (`configs.grid.enabled === false`, TB-28): no es una señal, `none`. */
 export const GRID_PAUSED_REASON = 'El Futures Grid neutral está en pausa por configuración (TB-28): no se arman planes de Grid.';
+
+/** Motivo cuando el breakout está archivado por configuración (`configs.breakout.enabled === false`, TB-34): no es una señal, `none`. */
+export const BREAKOUT_ARCHIVED_REASON = 'El breakout de tendencia está archivado por configuración (TB-34): no se arman planes de breakout.';
 
 /** Código de rechazo de `risk/` con el prefijo de las métricas (`risk:max_open_bots`). */
 export type RiskRejectionCode = `risk:${RuleRejectionCode}`;
@@ -140,6 +143,7 @@ const BREAKOUT_NO_DATA_REASON = 'Todavía no hay una lectura válida de la tende
 
 function planBreakoutAdvice(input: BreakoutAdviseInput): PlanOutcome<BreakoutSignalPlan> {
   const { configs, dailyTrend, fundingRate } = input;
+  if (!configs.breakout.enabled) return { kind: 'none', code: 'breakout_archived', reason: BREAKOUT_ARCHIVED_REASON };
   if (dailyTrend === 'sin_datos') return { kind: 'none', code: 'daily_trend_no_data', reason: BREAKOUT_NO_DATA_REASON };
   const decidedAt = new Date(input.riskState.now).getTime();
   if (!Number.isFinite(decidedAt)) {

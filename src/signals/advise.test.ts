@@ -2,7 +2,7 @@
 // (none, strategy_rejected, risk_rejected, signal), la pausa por caída de la etapa, que no mute la entrada y que sea determinista.
 // Desde TB-33 también el breakout de tendencia: plan largo y corto, no_setup, rechazos con prefijo y régimen derivado de la tendencia diaria.
 import { describe, expect, it } from 'vitest';
-import { defaultBreakoutConfig } from '../config/breakout.js';
+import { defaultBreakoutConfig as breakoutDefaults } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultRiskConfig } from '../config/risk.js';
@@ -13,7 +13,10 @@ import { fourHourSeries, hourlySeries, mirror, solFilters } from '../../tests/fi
 import type { DcaBar } from '../strategies/dca/types.js';
 import { countSignals } from '../metrics/signals.js';
 import type { SignalEvent } from '../metrics/types.js';
-import { advise, GRID_PAUSED_REASON, type BotAdviseInput, type BreakoutAdviseInput } from './advise.js';
+import { advise, BREAKOUT_ARCHIVED_REASON, GRID_PAUSED_REASON, type BotAdviseInput, type BreakoutAdviseInput } from './advise.js';
+
+/** El breakout viene archivado y en 1d (TB-34); estas pruebas parten de la variante 4h habilitada. */
+const defaultBreakoutConfig = { ...breakoutDefaults, enabled: true, timeframe: '4h' as const };
 
 const NOW = Date.UTC(2024, 0, 13, 12, 0, 0);
 
@@ -365,6 +368,11 @@ function breakoutInput(overrides: Partial<BreakoutAdviseInput> = {}): BreakoutAd
 const shortCandles4h = () => breakoutCandles('4h', { open: 99, high: 100, low: 98, close: 98.5 });
 
 describe('advise: breakout', () => {
+  it('breakout archivado (enabled false, TB-34): none/breakout_archived con motivo, sin plan, aunque haya ruptura', () => {
+    const configs = { grid: defaultGridConfig, breakout: { ...defaultBreakoutConfig, enabled: false }, risk: defaultRiskConfig };
+    expect(advise(breakoutInput({ configs }))).toEqual({ kind: 'none', code: 'breakout_archived', reason: BREAKOUT_ARCHIVED_REASON });
+  });
+
   it('largo: señal con plan kind breakout, límite al cierre y resumen single con el régimen de la tendencia diaria (aunque el 4h sea dudoso)', () => {
     const advice = advise(breakoutInput());
     expect(advice.kind).toBe('signal');

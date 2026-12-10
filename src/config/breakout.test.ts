@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultBreakoutConfig, parseBreakoutConfig } from './breakout.js';
 
 const DEFAULTS = {
-  timeframe: '4h',
+  enabled: false,
+  timeframe: '1d',
   channelCandles: 20,
   atrPeriod: 14,
   atrWarmupCandles: 100,
@@ -19,9 +20,9 @@ describe('parseBreakoutConfig', () => {
   });
 
   it('acepta un valor parcial y completa el resto', () => {
-    expect(parseBreakoutConfig({ timeframe: '1d', entryValidityCandles: 2 })).toEqual({
+    expect(parseBreakoutConfig({ timeframe: '4h', entryValidityCandles: 2 })).toEqual({
       ...DEFAULTS,
-      timeframe: '1d',
+      timeframe: '4h',
       entryValidityCandles: 2,
     });
   });

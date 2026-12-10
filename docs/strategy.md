@@ -8,7 +8,7 @@ El bot no inventa operaciones: detecta en qué **régimen** está el mercado y, 
 | Tendencia alcista | Futures DCA **long** | TB-7 |
 | Tendencia bajista | Futures DCA **short** | TB-7 |
 | Dudoso | Nada: no se emiten señales | — |
-| Tendencia diaria alcista o bajista (no depende del régimen de 4h) | Breakout de tendencia: orden límite que el CEO pone a mano, sin bots de Binance | TB-33 |
+| Tendencia diaria alcista o bajista (no depende del régimen de 4h) | Breakout de tendencia: orden límite que el CEO pone a mano, sin bots de Binance | TB-33; archivado (TB-34) |
 
 Se descartaron los grids long y short. Operar futuros a mano se descartó al inicio del proyecto; TB-26 decidió reabrirlo y TB-33 lo implementa como estrategia aparte (sección "Breakout de tendencia"): el bot arma la señal y el CEO pone las órdenes a mano. El bot sigue sin operar.
 
@@ -104,7 +104,15 @@ El Grid está **pausado por configuración**: el bot no emite señales de Grid. 
 
 Estrategia directa, sin bots de Binance: el bot arma la señal y el **CEO pone las órdenes a mano** (el bot nunca opera). Función pura `planBreakout` (`src/strategies/breakout/`); parámetros en `src/config/breakout.ts`. Cambiar cualquiera es una variante del protocolo de validación.
 
-**Regla** (velas cerradas de la temporalidad, 4h por defecto o 1d; el canal son las 20 velas anteriores a la última, sin incluirla):
+### Estado: archivado (TB-34)
+
+El breakout está **archivado por configuración**: el bot no emite señales de breakout. El código (`planBreakout`) queda y el backtest lo puede estudiar con `--strategy breakout`.
+
+- **Resultados de TB-34** ([ticket](https://ippo-team.atlassian.net/browse/TB-34)): la regla escrita antes de correr pedía superar al DCA en R (con costos normales y x2), drawdown menor a 30% y al menos 100 operaciones en todo el período. El **4h se descartó** (expectativa -0,028 R). El **1d** dio +0,216 R con drawdown de 7,2%, pero solo 28 operaciones: muestra insuficiente, **archivado**. El DCA de 2 órdenes sigue y va a papel.
+- **Cómo se aplica:** `enabled` en `src/config/breakout.ts` vale `false` por defecto y `timeframe` vale `1d`. Con eso `advise` con `strategy: 'breakout'` devuelve `none` con código `breakout_archived` y el motivo, sin armar plan (no cuenta como señal ni como rechazo). `pnpm backtest --strategy all` lo deja afuera; `--strategy breakout` sigue disponible (el motor lo habilita al pedirlo).
+- **Cómo se reabre:** solo con datos nuevos que den una muestra suficiente. Entonces se pone `enabled: true` y se actualiza esta sección.
+
+**Regla** (velas cerradas de la temporalidad, 1d por defecto o 4h; el canal son las 20 velas anteriores a la última, sin incluirla):
 
 - **Largo** si la tendencia diaria es `alcista` y el cierre de la última vela es **mayor** que el máximo del canal. **Corto** si es `bajista` y el cierre es **menor** que el mínimo. Un cierre igual no rompe. Con tendencia diaria `ninguna` (`no_daily_trend`; si todavía no hay lectura de la tendencia diaria, `sin_datos`, `advise` devuelve `none/daily_trend_no_data`), o sin ruptura o ruptura contra la tendencia (`no_breakout`), no hay señal. No depende del régimen de 4h: el régimen que ve `risk/` sale de la tendencia diaria, así un 4h `dudoso` no rechaza el breakout.
 - Cada vela cerrada más allá del canal es un setup: si sigue rota en la vela siguiente y no hay nada abierto, vuelve a dar señal.

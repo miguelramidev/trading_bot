@@ -7,10 +7,16 @@ const positiveInt = z.number().int().positive();
 export const breakoutConfigSchema = z
   .strictObject({
   /**
-   * Temporalidad de la señal: `4h` o `1d`. Es la variante de TB-33; el backtest la cambia con `--breakout-timeframe`.
-   * Cuál queda en vivo se decide con el resultado: por defecto 4h (da más operaciones para probar la ejecución en papel).
+   * Interruptor del breakout. `false` = archivado (TB-34, muestra insuficiente): `advise` no arma plan y el bot no emite señales
+   * de breakout. El código sigue y el backtest lo puede estudiar con `--strategy breakout`. Se reabre solo con datos nuevos
+   * (docs/strategy.md, sección "Breakout de tendencia").
    */
-  timeframe: z.enum(['4h', '1d']).default('4h'),
+  enabled: z.boolean().default(false),
+  /**
+   * Temporalidad de la señal: `4h` o `1d`. Es la variante de TB-33; el backtest la cambia con `--breakout-timeframe`.
+   * Por defecto 1d: el 4h se descartó en TB-34 (expectativa negativa, -0,028 R); el 1d quedó archivado.
+   */
+  timeframe: z.enum(['4h', '1d']).default('1d'),
   /** Velas del canal de entrada (Donchian), sin incluir la vela de la señal. 20 es el valor clásico. */
   channelCandles: positiveInt.default(20),
   /** Período del ATR de la temporalidad de la señal (el mismo que usa el resto del proyecto). */

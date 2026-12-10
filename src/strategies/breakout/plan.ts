@@ -49,6 +49,8 @@ function candlesProblem(candles: readonly BreakoutBar[], timeframe: BreakoutTime
  * 6. La orden vale `entryValidityCandles` velas desde el cierre de la señal.
  *
  * El ATR se calcula sobre la ventana fija (suavizado de Wilder): el resultado no cambia con velas de más al principio.
+ *
+ * No mira `enabled`: el freno del breakout archivado vive en `advise`, así que el bot en vivo tiene que pasar siempre por `advise`.
  */
 export function planBreakout(
   input: BreakoutInput,

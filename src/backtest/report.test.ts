@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { cycleBars, symbolDataFrom1h, T0, fastRegimeConfig, type Cycle } from '../../tests/helpers/backtest-scenarios.js';
 import { defaultBacktestConfig, parseBacktestConfig } from '../config/backtest.js';
-import { defaultBreakoutConfig } from '../config/breakout.js';
+import { defaultBreakoutConfig as breakoutDefaults } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultRiskConfig } from '../config/risk.js';
@@ -12,6 +12,9 @@ import { defaultValidationConfig } from '../config/validation.js';
 import { BREAKOUT_FILL_RULES, FILL_RULES, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson, type Protocol, type ReportMeta } from './report.js';
 import type { BacktestTrade } from './engine.js';
 import { costsOf, runSingle, runStudy, type StudyConfigs } from './study.js';
+
+/** El breakout viene archivado y en 1d (TB-34); estas pruebas parten de la variante 4h habilitada. */
+const defaultBreakoutConfig = { ...breakoutDefaults, enabled: true, timeframe: '4h' as const };
 
 const DAY = 86_400_000;
 const SYMBOL = 'SOLUSDT';

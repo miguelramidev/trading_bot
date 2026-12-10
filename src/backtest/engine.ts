@@ -569,7 +569,8 @@ function evaluateBreakout(ctx: Ctx, cursor: Cursor, T: number): void {
     filters: data.filters,
     capital: signalCapital(ctx.state.account),
     riskState: riskStateOf(ctx.state.account, openBotsCount(ctx.state), T),
-    configs: { grid: ctx.spec.configs.grid, breakout: config, risk: ctx.spec.configs.risk },
+    // El archivo del breakout (`enabled: false`, TB-34) no frena el backtest: si llegó acá es porque se pidió `--strategy breakout`.
+    configs: { grid: ctx.spec.configs.grid, breakout: { ...config, enabled: true }, risk: ctx.spec.configs.risk },
   });
   handleAdvice(ctx, advice, data.symbol, 'breakout', T);
 }

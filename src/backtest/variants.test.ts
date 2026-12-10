@@ -2,12 +2,15 @@
 // estrategia y período que se superponen.
 import { describe, expect, it } from 'vitest';
 import { defaultBacktestConfig } from '../config/backtest.js';
-import { defaultBreakoutConfig } from '../config/breakout.js';
+import { defaultBreakoutConfig as breakoutDefaults } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
 import { defaultRiskConfig } from '../config/risk.js';
 import type { StudyConfigs } from './study.js';
 import { countVariants, parseVariantLines, variantLine, variantRecordOf, type VariantRecord } from './variants.js';
+
+/** El breakout viene archivado y en 1d (TB-34); estas pruebas parten de la variante 4h habilitada. */
+const defaultBreakoutConfig = { ...breakoutDefaults, enabled: true, timeframe: '4h' as const };
 
 const configs: StudyConfigs = { grid: defaultGridConfig, dca: { ...defaultDcaConfig, minDcaOrders: 1 }, breakout: defaultBreakoutConfig, risk: defaultRiskConfig, backtest: defaultBacktestConfig };
 const AT = Date.UTC(2026, 11, 9, 12, 0, 0);
