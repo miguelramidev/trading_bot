@@ -44,7 +44,7 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 | `--to` | Último día, inclusive. Nunca pasa de la última vela de 4h cerrada | obligatoria |
 | `--mode` | `study` (estudio completo) o `single` (una sola corrida) | `study` |
 | `--dca-tp` | Take profit del DCA (fracción, por ejemplo `0.02`). Solo con `--mode single`. Se valida con los mismos límites que `src/config/dca.ts` | `dca.takeProfitPct` (0.015) |
-| `--dca-orders` | Órdenes DCA: un número `n` (cantidad exacta, de 1 a 5; Binance no acepta 0 órdenes DCA: fija `minDcaOrders` y `maxDcaOrders` en `n`) o un rango `<min>-<max>` (por ejemplo `2-5`: el asesor elige la mayor cantidad en ese rango). Solo con `--mode single` y con el DCA entre las estrategias | el asesor elige entre `minDcaOrders` (1) y `maxDcaOrders` (2) |
+| `--dca-orders` | Órdenes DCA: un número `n` (cantidad exacta, de 1 a 5; Binance no acepta 0 órdenes DCA: fija `minDcaOrders` y `maxDcaOrders` en `n`) o un rango `<min>-<max>` (por ejemplo `2-5`: el asesor elige la mayor cantidad en ese rango). Solo con `--mode single` y con el DCA entre las estrategias | 2 órdenes fijas (`minDcaOrders` 2, `maxDcaOrders` 2) |
 | `--dca-min-stop` | Distancia mínima del stop a la entrada del DCA (fracción; `0` la desactiva). Solo con `--mode single` y con el DCA | `dca.minStopDistancePct` (0.03) |
 | `--daily-filter` | `on` u `off`: el filtro de tendencia diaria del DCA. Solo con `--mode single` y con el DCA | `on` (`dca.dailyTrendFilter`) |
 | `--grid-range` | Rango del Grid en velas de 4h (30 a 50). Solo con `--mode single` | `grid.rangeCandles` (40) |
@@ -60,7 +60,7 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 pnpm backtest --strategy dca --symbol SOLUSDT --from 2025-01-01 --to 2025-06-30 --mode single --dca-tp 0.02
 ```
 
-**Ojo con el protocolo (sección 7 de esta guía):** cada corrida, de cualquier modo, es una variante y se cuenta en `variants.jsonl`. Ese ejemplo es solo de sintaxis: copiarlo suma una variante que ninguna hipótesis previó. Las corridas que valen para decidir son las de la hipótesis de TB-32 (`docs/validation/hypotheses/`), con **su período y su TP**: copiá los comandos de ahí. Correr el DCA sin `--dca-orders` (con 1 a 2 órdenes y el resto de la config) es **otra variante**, distinta de las de la hipótesis.
+**Ojo con el protocolo (sección 7 de esta guía):** cada corrida, de cualquier modo, es una variante y se cuenta en `variants.jsonl`. Ese ejemplo es solo de sintaxis: copiarlo suma una variante que ninguna hipótesis previó. Las corridas que valen para decidir son las de la hipótesis de TB-32 (`docs/validation/hypotheses/`), con **su período y su TP**: copiá los comandos de ahí. Correr el DCA sin `--dca-orders` (con 2 órdenes fijas y el resto de la config) es **otra variante**, distinta de las de la hipótesis.
 
 Las tres variantes que se corren (la 2, de 0 órdenes DCA, no se corre: Binance exige al menos una orden), una corrida por comando, con el período y el TP de la hipótesis; **la hipótesis se commitea antes de correrlas**:
 
