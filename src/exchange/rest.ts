@@ -39,6 +39,7 @@ const SDK_INTERVAL: Record<Interval, DerivativesTradingUsdsFuturesRestAPI.KlineC
   '15m': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_15m,
   '1h': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_1h,
   '4h': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_4h,
+  '1d': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_1d,
 };
 
 /** Cliente REST ya validado y tipado. */

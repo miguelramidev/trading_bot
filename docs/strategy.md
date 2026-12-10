@@ -22,6 +22,20 @@ Se calcula en velas de **4h** cerradas.
 
 Para no saltar de un régimen a otro con cada vela, un cambio se confirma recién con **2 velas de 4h seguidas** en el régimen nuevo. Aplica a todo cambio (también hacia y desde dudoso); al principio el régimen confirmado es dudoso, y una vela distinta en medio corta la cuenta. Si falta algún dato para calcular un indicador (la EMA200 necesita 200 velas), la vela es dudosa. Además, hasta tener 500 velas (`warmupCandles`, las que carga el mercado al arrancar) el régimen es dudoso: la EMA200 arranca con la SMA de las primeras velas y su valor depende de cuántas se pasen. El bot guarda 1000 velas de 4h por par, así el régimen confirmado tiene margen; con 500 velas justas nunca se confirma nada. El detector rechaza velas con valores no finitos, repetidas, desordenadas o separadas de la anterior por algo distinto de 4h. La mediana del ancho incluye la vela actual y exige 100 anchos válidos.
 
+### Filtro de tendencia diaria (TB-30)
+
+Aparte del régimen de 4h, hay una lectura de **tendencia diaria** por par: `alcista`, `bajista` o `ninguna`. Es la base de la estrategia de tendencia y del DCA ajustado (TB-32, TB-33): la tendencia diaria es la única familia con evidencia académica sólida (`docs/research/TB-26-estrategias-capital-chico.md`). Todavía no cambia ninguna señal por sí sola.
+
+**Método: canal Donchian de 50 días** (`donchianPeriod` en `src/config/trend.ts`; solo esta variante, otra contaría como variante del protocolo de TB-29). Se calcula con velas de **1d cerradas** (día UTC, de 00:00 a 00:00; las baja `pnpm candles:sync --interval 1d`).
+
+Para cada día se compara su **cierre** con el máximo (`high`) y el mínimo (`low`) de los **50 días anteriores, sin incluir el día actual**:
+
+- **Alcista:** el cierre es **mayor** que el máximo de los 50 días anteriores. Sigue alcista hasta que el cierre rompe el mínimo.
+- **Bajista:** el cierre es **menor** que el mínimo de los 50 días anteriores. Sigue bajista hasta que el cierre rompe el máximo.
+- **Ninguna:** todavía no hubo ruptura, o faltan velas. Un cierre igual al máximo o al mínimo no rompe. Hacen falta 51 velas seguidas (50 de ventana más la del día); con menos, la lectura es `ninguna`. Un día faltante en las velas borra el estado y hay que juntar 51 días seguidos otra vez. Si las velas traen valores no finitos, `low <= close <= high` roto, o un día repetido o desordenado, el cálculo falla con un error (`RangeError`, con el índice de la vela) en vez de dar una lectura falsa.
+
+Sin mirar el futuro: la lectura en un instante `t` usa solo los días que cerraron antes de `t`. A las 00:00 UTC exactas el día que acaba de cerrar ya cuenta; el día en curso nunca. El código está en `src/regime/daily-trend.ts` (`dailyTrendSeries`: una lectura por vela; `dailyTrendAt`: la lectura válida en un instante, la que usa el backtest). Para que el estado ya esté asentado cuando empieza el período, el backtest carga 200 días de velas diarias antes de `--from` (`historyDays`).
+
 ## 2. Futures Grid neutral (lateral, TB-8)
 
 **Cuándo:** régimen lateral confirmado y sin funding extremo (se rechaza si |funding| ≥ 0,05% por período). Código: `planGridNeutral` y `shouldCloseGrid` en `src/strategies/grid-neutral/`; parámetros en `src/config/grid.ts`.

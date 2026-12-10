@@ -47,6 +47,10 @@ describe('parseCandlesSyncArgs: valores válidos', () => {
     expect(request.intervals).toEqual(['15m', '4h']);
   });
 
+  it('acepta la temporalidad diaria (1d)', () => {
+    expect(parse('--from', '2026-12-01', '--interval', '1d').intervals).toEqual(['1d']);
+  });
+
   it('acepta símbolos con números como 1000PEPEUSDT', () => {
     expect(parse('--from', '2026-12-01', '--symbol', '1000pepeusdt').symbols).toEqual(['1000PEPEUSDT']);
   });
@@ -84,8 +88,8 @@ describe('parseCandlesSyncArgs: errores', () => {
     expectError(['--from', '2027-01-01', '--to', '2027-02-01'], /--from debe ser anterior/);
   });
 
-  it.each(['5m', '1d', '1H', '', '60'])('rechaza la temporalidad "%s"', (text) => {
-    expectError(['--from', '2026-12-01', '--interval', text], /--interval debe ser uno de 15m, 1h, 4h/);
+  it.each(['5m', '1w', '1H', '', '60'])('rechaza la temporalidad "%s"', (text) => {
+    expectError(['--from', '2026-12-01', '--interval', text], /--interval debe ser uno de 15m, 1h, 4h, 1d/);
   });
 
   it.each(['USDT', 'SOLUSD', 'SOL/USDT', 'SOL-USDT', 'SOL USDT', '', 'sol_usdt', 'SOLUSDT;DROP', 'SOLÑUSDT'])(

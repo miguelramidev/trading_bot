@@ -14,7 +14,7 @@ export class CandlesSyncArgsError extends Error {
 
 /** Texto de ayuda para acompañar un error de argumentos. */
 export const CANDLES_SYNC_USAGE =
-  'Uso: pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]... [--interval <15m|1h|4h>]...';
+  'Uso: pnpm candles:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]... [--interval <15m|1h|4h|1d>]...';
 
 /** Texto de ayuda de `pnpm funding:sync` (no acepta `--interval`). */
 export const FUNDING_SYNC_USAGE = 'Uso: pnpm funding:sync --from <AAAA-MM-DD> [--to <AAAA-MM-DD>] [--symbol <PAR>]...';

@@ -15,7 +15,7 @@ Guía para bajar el histórico de velas de Binance (y el funding y los filtros d
 | `--from` | Primer día a descargar. No acepta fechas anteriores a `earliestFrom` (por defecto `2019-09-01`, el lanzamiento de USDⓈ-M). | obligatorio |
 | `--to` | Último día, inclusive. Nunca pasa de ahora. | ahora |
 | `--symbol` | Par en USDT, como `SOLUSDT`. Se puede repetir. | los pares de `src/config/market.ts` (SOLUSDT, XRPUSDT, BNBUSDT, NEARUSDT, AAVEUSDT) |
-| `--interval` | `15m`, `1h` o `4h`. Se puede repetir. | las temporalidades de `src/config/market.ts` (`1h` y `4h`) |
+| `--interval` | `15m`, `1h`, `4h` o `1d` (día UTC, abre a las 00:00). Se puede repetir. | las temporalidades de `src/config/market.ts` (`1h` y `4h`; las de `1d` hay que pedirlas) |
 
 Ejemplos:
 
@@ -25,6 +25,9 @@ pnpm candles:sync --from 2024-01-01
 
 # Un par y una temporalidad
 pnpm candles:sync --symbol SOLUSDT --interval 1h --from 2024-01-01 --to 2024-12-31
+
+# Velas diarias (filtro de tendencia diaria, TB-30; el backtest las necesita)
+pnpm candles:sync --interval 1d --from 2024-05-15
 
 # Extender el rango hacia atrás
 pnpm candles:sync --symbol SOLUSDT --interval 1h --from 2023-01-01
@@ -81,5 +84,5 @@ El backtest lee el funding con `loadFunding` y los filtros con `loadSymbolFilter
 
 ## Si falla
 
-- Argumento inválido (fecha mal escrita, `--from` faltante, `--symbol` que no termina en `USDT`, `--interval` fuera de `15m|1h|4h`): el comando imprime el motivo (y el uso si falta `--from` o la opción no existe), y termina con error.
+- Argumento inválido (fecha mal escrita, `--from` faltante, `--symbol` que no termina en `USDT`, `--interval` fuera de `15m|1h|4h|1d`): el comando imprime el motivo (y el uso si falta `--from` o la opción no existe), y termina con error.
 - Falla de red o de Binance: imprime `candles:sync falló: <motivo>`. Volvé a correr el mismo comando. Con `funding:sync` el mensaje empieza con `funding:sync falló:`.

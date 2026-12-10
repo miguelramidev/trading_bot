@@ -128,8 +128,9 @@ export function rawFrom1h(symbol: string, bars1h: readonly Bar[], funding: reado
     filtersFetchedAt: T0,
     candles1h: bars1h.map((b) => toCandle(b, symbol, '1h')),
     candles4h: aggregate4h(bars1h).map((b) => toCandle(b, symbol, '4h')),
+    candles1d: [],
     funding,
-    candleGaps: { '1h': [], '4h': [] },
+    candleGaps: { '1h': [], '4h': [], '1d': [] },
     fundingGaps: [],
   };
 }
