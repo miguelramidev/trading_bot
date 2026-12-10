@@ -4,7 +4,7 @@
 import { at } from '../../indicators/guards.js';
 import type { SymbolFilters } from '../../exchange/types.js';
 import type { Side } from '../../risk/position-size.js';
-import { clean, snap } from './round.js';
+import { clean, snap } from '../round.js';
 import type { BinanceDcaFields, DcaOrder } from './types.js';
 
 /** Precios del bloque "Configurar en Binance" desde un precio de referencia. */

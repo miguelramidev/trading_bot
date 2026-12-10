@@ -5,7 +5,7 @@ import type { DcaConfig } from '../../config/dca.js';
 import type { SymbolFilters } from '../../exchange/types.js';
 import type { Side } from '../../risk/position-size.js';
 import type { DcaBar } from './types.js';
-import { snap } from './round.js';
+import { snap } from '../round.js';
 
 /** Stop elegido con sus dos candidatos. */
 export interface StopLevels {
