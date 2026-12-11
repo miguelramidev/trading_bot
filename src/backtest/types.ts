@@ -2,6 +2,7 @@
 // Montos en USDT; porcentajes como fracción (0.0005 = 0,05%); fechas en milisegundos UTC.
 import type { Candle, SymbolFilters } from '../exchange/types.js';
 import type { Side } from '../risk/position-size.js';
+import type { GridBook } from './grid-book.js';
 
 /** Costos de ejecución (fracciones). En la corrida de costos ×2 se multiplican (`scaleCosts`) solo al simular. */
 export interface Costs {
@@ -94,26 +95,13 @@ export interface DcaPosition {
 }
 
 /** Posición de un Futures Grid neutral abierta. Estado entre velas: se reemplaza entera en cada paso. */
-export interface GridPosition {
+export interface GridPosition extends GridBook {
   strategy: 'grid';
   symbol: string;
   side: 'neutral';
   openedAt: number;
-  /** Los N+1 niveles del plan, de menor a mayor. */
-  levels: readonly number[];
-  quantityPerGrid: number;
   stopBottomPrice: number;
   stopTopPrice: number;
-  /** Índice del nivel vacío cuando se abrió (la posición era 0). */
-  initialEmpty: number;
-  /** Índice del nivel vacío ahora. La posición firmada es `quantityPerGrid × (initialEmpty − empty)`. */
-  empty: number;
-  /** Flujo de caja de los llenados (compras restan, ventas suman), sin comisiones ni funding. */
-  cash: number;
-  feesUsdt: number;
-  fundingUsdt: number;
-  fills: number;
-  cycles: number;
   riskUsdt: number;
 }
 

@@ -53,8 +53,8 @@ const MS_PER_DAY = INTERVAL_MS['1d'];
 /** Estrategias con bot de Binance: las que evalúa `evaluate` con el régimen de 4h. */
 type BotStrategy = Extract<MetricsStrategy, 'grid' | 'dca'>;
 
-/** Planes que arma el motor de 1h (sin la tendencia de 1h). */
-type EnginePlan = Exclude<SignalPlan, { kind: 'trend' }>;
+/** Planes que arma el motor de 1h (sin la tendencia de 1h ni el grid de 1h, que usan el motor intradía). */
+type EnginePlan = Exclude<SignalPlan, { kind: 'trend' | 'grid1h' }>;
 
 /** Cierre de una posición simulada: con bot (DCA, Grid) o directa (breakout). */
 type AnyClosedPosition = ClosedPosition | DirectClosedPosition;
@@ -735,7 +735,7 @@ function runDecisions(ctx: Ctx, T: number): void {
     for (const strategy of ctx.spec.strategies) {
       const occupied = ctx.state.open.has(symbol) || ctx.state.pending.has(symbol) || ctx.state.entries.some((e) => e.symbol === symbol);
       if (ctx.state.account.status !== 'active' || occupied) break;
-      if (strategy === 'trend') continue; // la tendencia de 1h (TB-43) la corre su propio motor intradía
+      if (strategy === 'trend' || strategy === 'grid1h') continue; // la tendencia y el grid de 1h (TB-43, TB-44) los corre el motor intradía
       if (strategy === 'breakout') evaluateBreakout(ctx, cursor, T);
       else evaluate(ctx, cursor, strategy, T);
     }

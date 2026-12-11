@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import {
   costsOf,
   countVariants,
+  buildGridHourlyReport,
   buildTrendReport,
   loadBacktestData,
   loadIntradayData,
@@ -14,6 +15,9 @@ import {
   renderSingle,
   renderStudy,
   renderTrendReport,
+  gridHourlyReportJson,
+  renderGridHourlyReport,
+  runGridHourlyBacktest,
   runSingle,
   runStudy,
   runTrendBacktest,
@@ -24,6 +28,8 @@ import {
   trendVariantRecordOf,
   variantLine,
   variantRecordOf,
+  type GridHourlyReportInput,
+  type GridHourlyRunSpec,
   type JsonReport,
   type ReportMeta,
   type StudyConfigs,
@@ -32,11 +38,13 @@ import {
   type VariantCount,
   type VariantRecord,
 } from '../backtest/index.js';
+import { gridHourlyVariantRecordOf } from '../backtest/variants.js';
 import { defaultBacktestConfig } from '../config/backtest.js';
 import { defaultCandleCacheConfig } from '../config/candle-cache.js';
 import { defaultBreakoutConfig } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
+import { defaultGridHourlyConfig } from '../config/grid-hourly.js';
 import { defaultHourlyRegimeConfig } from '../config/hourly-regime.js';
 import { defaultTrendConfig } from '../config/trend.js';
 import { defaultTrendPullbackConfig } from '../config/trend-pullback.js';
@@ -47,6 +55,7 @@ import { defaultValidationConfig } from '../config/validation.js';
 import { MissingCandlesError, openCandleCache } from '../market/candle-cache.js';
 import { MissingFiltersError, MissingFundingError } from '../market/funding-cache.js';
 import { BACKTEST_USAGE, BacktestArgsError, parseBacktestCommand, type BacktestRequest } from './backtest-args.js';
+import type { GridHourlyBacktestRequest } from './backtest-grid1h-args.js';
 import type { TrendBacktestRequest } from './backtest-trend-args.js';
 
 /** `AAAAMMDD-HHmmss` en UTC. */
@@ -153,6 +162,48 @@ function runTrend(request: TrendBacktestRequest, command: string, now: number, v
   }
 }
 
+/**
+ * Corre el grid de 1h (ventana de 24 o 48 velas) con costos normales y ×2 sobre la caché local; devuelve el informe y su JSON.
+ * `variants` ya incluye esta corrida.
+ */
+function runGridHourly(request: GridHourlyBacktestRequest, command: string, now: number, variants: VariantCount): { text: string; json: Record<string, unknown> } {
+  const cache = openCandleCache(defaultCandleCacheConfig.dbPath);
+  try {
+    const gridHourly = { ...defaultGridHourlyConfig, rangeCandles: request.windowHours };
+    const hourly = defaultHourlyRegimeConfig;
+    const { risk, initialCapital } = gridHourly;
+    const data = loadIntradayData(cache, { symbol: request.symbol, from: request.from, to: request.to }, { hourly, dailyTrend: defaultTrendConfig });
+    const costs = { makerFeeRate: gridHourly.makerFeeRate, takerFeeRate: risk.takerFeeRate, slippageRate: risk.slippageRate };
+    const period = { from: request.from, to: data.to };
+    const spec = (runCosts: GridHourlyRunSpec['costs']): GridHourlyRunSpec => ({ period, configs: { gridHourly, hourly, risk }, costs: runCosts, initialCapital });
+    const input: GridHourlyReportInput = {
+      base: runGridHourlyBacktest(data, spec(costs)),
+      costsX2: runGridHourlyBacktest(data, spec(scaleCosts(costs, defaultBacktestConfig.stressCostMultiplier))),
+      costs,
+      initialCapital,
+      period,
+      config: {
+        validation: defaultValidationConfig,
+        minTradesForSignificance: defaultBacktestConfig.minTradesForSignificance,
+        minTradesForApproval: defaultBacktestConfig.minTradesForApproval,
+        maxDrawdownForApproval: defaultBacktestConfig.maxDrawdownForApproval,
+        minProfitFactor: gridHourly.minProfitFactor,
+        optimizationFraction: defaultBacktestConfig.optimizationFraction,
+      },
+      data,
+      rangeWindowHours: request.windowHours,
+      variants,
+      createdAt: now,
+      command,
+      configs: { gridHourly, hourly, risk, dailyTrend: defaultTrendConfig },
+    };
+    const report = buildGridHourlyReport(input);
+    return { text: renderGridHourlyReport(input, report), json: gridHourlyReportJson(input, report) };
+  } finally {
+    cache.close();
+  }
+}
+
 /** Mensaje para los errores esperados (argumentos, datos que faltan, período corto); `undefined` si es una falla inesperada. */
 function expectedMessage(error: unknown): string | undefined {
   if (error instanceof BacktestArgsError) return error.message;
@@ -180,6 +231,13 @@ try {
     name = `trend-${request.command.trendVariant}-${request.symbol.toLowerCase()}`;
     counted = { strategies: ['trend'], from, to };
     output = (variants) => runTrend(request, `pnpm backtest ${argv.join(' ')}`, now, variants);
+  } else if (command.kind === 'grid1h') {
+    const { request } = command;
+    const { from, to } = request.command;
+    record = gridHourlyVariantRecordOf({ symbol: request.symbol, from, to, windowHours: request.windowHours }, now);
+    name = `grid1h-${request.windowHours}-${request.symbol.toLowerCase()}`;
+    counted = { strategies: ['grid1h'], from, to };
+    output = (variants) => runGridHourly(request, `pnpm backtest ${argv.join(' ')}`, now, variants);
   } else {
     const { request } = command;
     record = variantRecordOf(

@@ -21,3 +21,4 @@ export {
 } from './rules.js';
 export { summarizeBreakoutPlan } from './summarize-breakout.js';
 export { summarizeTrendPlan } from './summarize-trend.js';
+export { summarizeHourlyGridPlan } from './summarize-grid-hourly.js';

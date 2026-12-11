@@ -7,6 +7,8 @@ export {
   type BotSignalPlan,
   type BreakoutAdviseInput,
   type BreakoutSignalPlan,
+  type GridHourlyAdviseInput,
+  type GridHourlySignalPlan,
   type NoSetupCode,
   type RiskRejectionCode,
   type SignalPlan,

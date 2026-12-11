@@ -149,6 +149,34 @@ Para que el resultado real se parezca al backtest: el TP tiene que ser una orden
 
 Estrategia propia del CEO para BTCUSDT, de operación directa (sin bot de Binance, el CEO pone las órdenes): el **régimen de 1h** (EMAs y ADX sobre velas de 1h cerradas) fija la dirección, la entrada se busca en 15m con el cruce del RSI a favor, y el stop va por ATR (variante A) o bajo el último **swing confirmado** (variante B). Función pura `planTrendPullback` (`src/strategies/trend-pullback/`); parámetros en `src/config/trend-pullback.ts` y `src/config/hourly-regime.ts`, con su riesgo propio (1% por operación, 5x, pérdidas seguidas y pérdida diaria de 3%). Por ahora solo se prueba en el backtest (`pnpm backtest --strategy trend`, ver `docs/backtest.md`); el bot en vivo no la emite. Las reglas completas están en `docs/strategies/tendencia-btc/` (`estrategia.md`) y la hipótesis en `docs/validation/hypotheses/TB-40-tendencia-y-grid-btc.md`.
 
+## Grid de 1h (TB-40, TB-44)
+
+Estrategia propia del CEO para BTCUSDT: un Futures Grid neutral sobre el rango de las últimas 24 o 48 velas de 1h (las variantes 3 y 4 de la hipótesis de TB-40). **No es el Grid de 4h** de la sección 2 (en pausa, con stops por precio y parámetros propios en `src/config/grid.ts`): este sale por el resultado del grid. Función pura `planHourlyGrid` (`src/strategies/grid-hourly/`); parámetros en `src/config/grid-hourly.ts` (cada uno explicado; cambiarlos es otra variante del protocolo) y riesgo propio en `src/config/intraday.ts`, el mismo de la tendencia de 1h. Por ahora solo se prueba en el backtest (`pnpm backtest --strategy grid1h`, ver `docs/backtest.md`); el bot en vivo no la emite.
+
+**Cuándo hay plan.** Se decide en cada cierre de 1h, en este orden:
+
+1. **Régimen de 1h `grid`:** ADX de 1h menor que 20 (`src/regime/hourly.ts`). Si no, no hay setup.
+2. **Rango:** piso = mínimo de las últimas 24 o 48 velas de 1h (la de la decisión incluida), redondeado hacia abajo al tick; techo = máximo, hacia arriba.
+3. **Ancho** `(techo − piso) ÷ piso` entre 1,5% y 6%, extremos incluidos (`minRangeWidth`, `maxRangeWidth`).
+4. **Cierre de la vela de la decisión estrictamente dentro** del rango (`piso < cierre < techo`).
+5. **Grillas:** desde el máximo que permite la separación (hasta 50) hasta 4, de a una menos. Los niveles y la separación revisada son los del Grid de 4h (`src/strategies/grid-neutral/levels.ts`: una sola regla de niveles): separación mínima de 0,40% del techo y ganancia por grilla en el techo mayor que 2 veces la comisión maker (0,02%). Con menos de 4 grillas se descarta con el último motivo (`grid1h:range_too_narrow` o `grid1h:low_profit`).
+6. **Cantidad por orden:** la mínima del par, `max(minQty, ceil(minNotional ÷ piso))` al `stepSize`; igual para todas las grillas.
+7. **Apalancamiento** = nocional de las órdenes de compra (cantidad por la suma de los niveles de abajo) ÷ capital del grid, hacia arriba, con mínimo 1x. Si pasa de 5x se prueba con una grilla menos; si ninguna pasa, `grid1h:max_leverage`. **No hay chequeo de liquidación:** el grid no tiene stop por precio y el stop por resultado salta mucho antes.
+
+**Capital del grid:** todo el capital realizado del momento (`capitalFraction` 1, compuesto). **Una sola posición a la vez**, y el límite diario es el de `risk/` (3 pérdidas seguidas o −3% en el día UTC).
+
+**Cómo sale.** Por el **resultado total del grid** (ganancias realizadas netas de comisión maker, más el inventario a precio de mercado, más el funding), no por un precio:
+
+| Salida | Cuándo |
+| --- | --- |
+| Stop (`stop`) | Resultado ≤ −1,5% del capital del grid (es el 1R) |
+| Take profit (`take_profit`) | Resultado ≥ +3% del capital del grid |
+| Fuera de rango (`out_of_range`) | Una vela de 15m cierra por encima del techo o por debajo del piso (la mecha no cuenta) |
+
+Las salidas son a mercado, con deslizamiento y comisión taker. Si una vela abre ya pasado el umbral, el stop sale al precio de apertura y el take profit al precio en que el resultado llega a +3%, sin la mejora del salto. Las reglas de simulación (qué recorrido de la vela manda) están en `docs/backtest.md`.
+
+**Riesgo del plan** (`summarizeHourlyGridPlan`, `src/risk/summarize-grid-hourly.ts`): ver `docs/risk-and-goals.md`.
+
 ## 4. La señal
 
 Cada señal que sale por Telegram lleva:

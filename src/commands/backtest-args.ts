@@ -7,6 +7,7 @@ import { defaultGridConfig, parseGridConfig } from '../config/grid.js';
 import { enabledStrategies } from '../config/strategies.js';
 import { INTERVAL_MS } from '../exchange/types.js';
 import { BacktestArgsError, DAY_MS, dayStart as dayStartOf } from './backtest-common.js';
+import { parseGridHourlyBacktestArgs, type GridHourlyBacktestRequest } from './backtest-grid1h-args.js';
 import { parseTrendBacktestArgs, type TrendBacktestRequest } from './backtest-trend-args.js';
 
 export { BacktestArgsError };
@@ -24,6 +25,7 @@ export const BACKTEST_USAGE = [
   '  filtro de tendencia diaria del DCA. Sin estas opciones corre la config actual: es otra variante del protocolo.',
   '  --to es inclusivo y no pasa de la última vela de 4h cerrada.',
   'Tendencia de 1h (TB-43): pnpm backtest --strategy trend --symbol <PAR> --trend-variant <a|b> --from <AAAA-MM-DD> --to <AAAA-MM-DD>; no admite las otras opciones, y `all` no la incluye.',
+  'Grid de 1h (TB-44): pnpm backtest --strategy grid1h --symbol <PAR> --grid-window <24|48> --from <AAAA-MM-DD> --to <AAAA-MM-DD>; no admite las otras opciones, y `all` no la incluye.',
 ].join('\n');
 
 /** Pedido de backtest ya validado. `to` es exclusivo (ms UTC); las fechas originales quedan en `command` para el JSON. */
@@ -108,20 +110,27 @@ function parseOrders(text: string): { min: number; max: number } {
   return { min, max };
 }
 
-/** Pedido ya validado de `pnpm backtest`: el de la tendencia de 1h (`--strategy trend`, su propio lector) o el clásico. */
-export type BacktestCommand = { kind: 'trend'; request: TrendBacktestRequest } | { kind: 'classic'; request: BacktestRequest };
+/** Pedido ya validado de `pnpm backtest`: el de la tendencia de 1h (`--strategy trend`) o el del grid de 1h (`--strategy grid1h`), cada uno con su lector, o el clásico. */
+export type BacktestCommand =
+  | { kind: 'trend'; request: TrendBacktestRequest }
+  | { kind: 'grid1h'; request: GridHourlyBacktestRequest }
+  | { kind: 'classic'; request: BacktestRequest };
 
-/** Deriva `--strategy trend` hacia `parseTrendBacktestArgs`; cualquier otra estrategia va a `parseBacktestArgs`. */
+/** Deriva `--strategy trend` y `--strategy grid1h` hacia sus lectores; cualquier otra estrategia va a `parseBacktestArgs`. */
 export function parseBacktestCommand(argv: readonly string[], defaultSymbols: readonly string[], nowMs: number): BacktestCommand {
   const { values } = parseArgs({
     args: [...argv],
     strict: false,
     allowPositionals: true,
-    options: { strategy: { type: 'string' }, 'trend-variant': { type: 'string' } },
+    options: { strategy: { type: 'string' }, 'trend-variant': { type: 'string' }, 'grid-window': { type: 'string' } },
   });
   if (values['trend-variant'] !== undefined && values.strategy !== 'trend') {
     throw new BacktestArgsError(`--trend-variant solo se usa con --strategy trend.\n${BACKTEST_USAGE}`);
   }
+  if (values['grid-window'] !== undefined && values.strategy !== 'grid1h') {
+    throw new BacktestArgsError(`--grid-window solo se usa con --strategy grid1h.\n${BACKTEST_USAGE}`);
+  }
+  if (values.strategy === 'grid1h') return { kind: 'grid1h', request: parseGridHourlyBacktestArgs(argv, nowMs) };
   if (values.strategy === 'trend') return { kind: 'trend', request: parseTrendBacktestArgs(argv, nowMs) };
   return { kind: 'classic', request: parseBacktestArgs(argv, defaultSymbols, nowMs) };
 }

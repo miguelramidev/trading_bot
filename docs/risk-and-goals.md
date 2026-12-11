@@ -62,6 +62,16 @@ Las reglas de tamaño de TB-11 siguen en `calculatePositionSize`; los planes tam
 
 El backtest de la tendencia de 1h de TB-40 usa el modo de capital `compound` (`src/backtest/account.ts`): arranca con 100 USDT y cada plan se arma con el capital realizado del momento, sin escalera ni pausa. `stage_drawdown` nunca corta la corrida (el capital de la etapa que ve `risk/` es el realizado); la primera vez que el capital realizado cae un 30% desde el inicial se anota en `stageDrawdownWouldPauseAt`. La cuenta guarda el neto de cada operación y el capital realizado a las 00:00 UTC del día, que son los datos de la regla de pérdida diaria en %. Los modos `fixed` y `ladder` no cambian.
 
+## Grid de 1h en `risk/` (TB-44)
+
+El grid de 1h (`docs/strategy.md`, sección "Grid de 1h") pasa por `evaluateSignal` como cualquier señal, con el riesgo propio de las estrategias intradía (`src/config/intraday.ts`: 1% por operación, 3 pérdidas seguidas por día, pérdida diaria de 3%, 5x). Su resumen es `summarizeHourlyGridPlan` (`src/risk/summarize-grid-hourly.ts`), y difiere del Grid de 4h (`summarizeGridPlan`) porque este grid sale por resultado, no por precio:
+
+- **Escenario de `cost_to_profit`:** el grid llega al take profit. Ganancia esperada = +3% del capital del grid. Comisiones = maker para llenar un lado entero más taker para cerrarlo, sobre el nocional. Funding sobre la mitad de las órdenes de un lado llenas (`gridFundingSideFraction`, los niveles más caros), como el Grid de 4h. No se mide contra una vuelta en la grilla más angosta: con funding normal eso rechazaría casi todo por un costo que no es el de esta estrategia.
+- **`worst_case_loss`:** el stop (−1,5% del capital del grid, el 1R) más la salida taker con deslizamiento de un lado entero: `riesgo + (taker + deslizamiento) × nocional`. Con 5x como máximo nunca pasa del 5%, pero se calcula igual.
+- **Stop:** el resumen declara stop porque el plan lo trae (resultado ≤ −1,5% del capital del grid). Sin R:R: la relación la fija la configuración (+3% contra −1,5%).
+- **Sin `liquidation_too_close`:** el grid no tiene stop por precio contra el cual compararla, y el stop por resultado salta mucho antes que una liquidación aislada a 5x.
+- **Apalancamiento:** más de 5x descarta el plan (`grid1h:max_leverage`), antes de llegar a `risk/`.
+
 ## Tamaño y apalancamiento (TB-11)
 
 Los parámetros viven en `src/config/risk.ts` y el cálculo en `src/risk/position-size.ts`.

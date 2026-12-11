@@ -51,17 +51,18 @@ export interface IntradayRequest {
 
 /** Configuraciones que fijan cuánta historia hace falta antes de `from`. */
 export interface IntradayHistoryConfigs {
-  trend: Pick<TrendPullbackConfig, 'entryWindowCandles' | 'atrPercentileDays'>;
+  /** Sin ella (el grid de 1h), la serie de 15m se carga desde `from`: solo se usa para el cierre fuera de rango. */
+  trend?: Pick<TrendPullbackConfig, 'entryWindowCandles' | 'atrPercentileDays'>;
   hourly: Pick<HourlyRegimeConfig, 'windowCandles'>;
   dailyTrend?: TrendConfig;
 }
 
-/** Inicio de cada serie: 1h `windowCandles` horas antes, 15m lo que pida la ventana o el percentil del ATR, 1d `historyDays` días, funding 24 h. */
+/** Inicio de cada serie: 1h `windowCandles` horas antes, 15m lo que pida la ventana o el percentil del ATR (sin tendencia, `from`), 1d `historyDays` días, funding 24 h. */
 function historyStarts(from: number, configs: IntradayHistoryConfigs) {
   const { trend, hourly, dailyTrend = defaultTrendConfig } = configs;
   return {
     from1h: from - hourly.windowCandles * INTERVAL_MS['1h'],
-    from15m: from - Math.max(trend.entryWindowCandles * INTERVAL_MS['15m'], trend.atrPercentileDays * INTERVAL_MS['1d']),
+    from15m: trend === undefined ? from : from - Math.max(trend.entryWindowCandles * INTERVAL_MS['15m'], trend.atrPercentileDays * INTERVAL_MS['1d']),
     from1d: from - dailyTrend.historyDays * INTERVAL_MS['1d'],
     fundingFrom: from - FUNDING_LOOKBACK_MS,
   };
