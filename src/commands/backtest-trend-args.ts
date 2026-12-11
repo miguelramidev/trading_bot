@@ -1,8 +1,7 @@
 // Argumentos de `pnpm backtest --strategy trend` (tendencia de 1h, TB-43): un par, una variante de stop y el período. Función pura: el reloj
 // entra por parámetro. Las opciones de las otras estrategias, `--mode` y `--capital` dan error: la corrida es siempre continua y compuesta.
 import { parseArgs } from 'node:util';
-import { BacktestArgsError, DAY_MS, dayStart } from './backtest-common.js';
-import { INTERVAL_MS } from '../exchange/types.js';
+import { BacktestArgsError, singleSymbolPeriod } from './backtest-common.js';
 
 /** Texto de ayuda de `pnpm backtest --strategy trend`. */
 export const TREND_USAGE = [
@@ -70,16 +69,10 @@ export function parseTrendBacktestArgs(argv: readonly string[], nowMs: number): 
   const variant = required(values['trend-variant'], '--trend-variant');
   const fromText = required(values.from, '--from');
   const toText = required(values.to, '--to');
-  const symbol = symbolText.toUpperCase();
-  if (!/^[A-Z0-9]+USDT$/.test(symbol)) {
-    throw new BacktestArgsError(`--symbol debe ser un solo par en USDT como BTCUSDT (all no vale); recibí "${symbolText}".\n${TREND_USAGE}`);
-  }
   if (variant !== 'a' && variant !== 'b') {
     throw new BacktestArgsError(`--trend-variant debe ser a o b; recibí "${variant}".\n${TREND_USAGE}`);
   }
-  const from = dayStart('--from', fromText, TREND_USAGE);
-  const to = Math.min(Math.floor(nowMs / INTERVAL_MS['5m']) * INTERVAL_MS['5m'], dayStart('--to', toText, TREND_USAGE) + DAY_MS);
-  if (from >= to) throw new BacktestArgsError('--from debe ser anterior a --to y a la última vela de 5m.');
+  const { symbol, from, to } = singleSymbolPeriod({ symbol: symbolText, from: fromText, to: toText }, TREND_USAGE, nowMs);
   return {
     symbol,
     from,

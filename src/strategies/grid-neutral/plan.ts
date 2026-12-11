@@ -10,6 +10,16 @@ import {
   type PositionSizeResult,
   type RejectionCode as PositionRejectionCode,
 } from '../../risk/position-size.js';
+import {
+  EPSILON,
+  maxGridsBySpacing,
+  minInterval,
+  profitPerGridRates,
+  rangeBounds,
+  roundTo,
+  roundedLevels,
+  snapToStep,
+} from './levels.js';
 
 /** Datos de entrada del plan. Montos en USDT. */
 export interface GridPlanInput {
@@ -110,25 +120,11 @@ export interface GridRejection {
 /** Resultado: plan o rechazo. */
 export type GridPlanResult = GridPlan | GridRejection;
 
-/** Tolerancia para no perder un paso o una grilla por error de coma flotante. */
-const EPSILON = 1e-9;
 /** Decimales con los que se limpian montos en USDT. */
 const USDT_DECIMALS = 8;
 
 function reject(code: GridRejectionCode, reason: string): GridRejection {
   return { ok: false, code, reason };
-}
-
-function roundTo(value: number, decimals: number): number {
-  return Number(value.toFixed(decimals));
-}
-
-/** Redondea a un múltiplo del paso, hacia arriba o hacia abajo, con enteros para evitar errores de coma flotante. */
-function snapToStep(value: number, step: number, decimals: number, direction: 'up' | 'down'): number {
-  const units = Math.round(step * 10 ** decimals);
-  const ratio = (value * 10 ** decimals) / units;
-  const count = direction === 'up' ? Math.ceil(ratio - EPSILON) : Math.floor(ratio + EPSILON);
-  return roundTo((count * units) / 10 ** decimals, decimals);
 }
 
 /** Vela con números finitos y `0 < low <= close <= high`. */
@@ -164,12 +160,6 @@ function checkEntry(input: GridPlanInput, config: GridConfig): GridRejection | n
     return reject('invalid_input', `La vela ${broken} no es válida: se exige 0 < low <= close <= high con números finitos.`);
   }
   return null;
-}
-
-/** Cantidad máxima de grillas que cumple la separación mínima contra el techo (paso ÷ techo ≥ minGridSpacing), sin pasar de `maxGrids`. */
-function maxGridsBySpacing(lower: number, upper: number, config: GridConfig): number {
-  const bySpacing = Math.floor((upper - lower) / (upper * config.minGridSpacing) + EPSILON);
-  return Math.min(bySpacing, config.maxGrids);
 }
 
 /** Evalúa un lado del peor caso con TB-11: entrada = precio promedio de las órdenes llenas de ese lado. */
@@ -209,24 +199,6 @@ interface GridContext {
   /** Ídem del lado corto: el stop top con el deslizamiento en contra (más arriba). */
   fillTop: number;
   atrValue: number;
-}
-
-/** Los N+1 niveles de la grilla (piso, ..., techo) con cada nivel redondeado al `tickSize`, como hace Binance. */
-function roundedLevels(lower: number, step: number, grids: number, filters: SymbolFilters): number[] {
-  return Array.from({ length: grids + 1 }, (_, k) =>
-    snapToNearestTick(lower + k * step, filters.tickSize, filters.tickDecimals),
-  );
-}
-
-/** Menor intervalo entre niveles vecinos. */
-function minInterval(levels: readonly number[]): number {
-  return Math.min(...levels.slice(1).map((level, k) => level - (levels[k] ?? level)));
-}
-
-/** Redondea al múltiplo más cercano del paso. */
-function snapToNearestTick(value: number, tickSize: number, decimals: number): number {
-  const units = Math.round(tickSize * 10 ** decimals);
-  return roundTo((Math.round((value * 10 ** decimals) / units) * units) / 10 ** decimals, decimals);
 }
 
 /** La liquidación (margen aislado) tiene que quedar al menos `minLiqToStopRatio` veces más lejos que el stop. */
@@ -316,8 +288,7 @@ function evaluateGrids(ctx: GridContext, grids: number): GridPlanResult {
     );
   }
 
-  const profitPerGridRateMax = (1 - config.makerFeeRate) * (step / lower) - 2 * config.makerFeeRate;
-  const profitPerGridRateMin = (1 - config.makerFeeRate) * (step / (upper - step)) - 2 * config.makerFeeRate;
+  const { max: profitPerGridRateMax, min: profitPerGridRateMin } = profitPerGridRates(step, lower, upper, config.makerFeeRate);
   if (profitPerGridRateMin <= config.minProfitToFeeRatio * config.makerFeeRate) {
     return reject(
       'low_profit',
@@ -391,8 +362,7 @@ export function planGridNeutral(input: GridPlanInput): GridPlanResult {
 
   const { candles, filters } = input;
   const recent = candles.slice(-config.rangeCandles);
-  const lower = snapToStep(Math.min(...recent.map((c) => c.low)), filters.tickSize, filters.tickDecimals, 'down');
-  const upper = snapToStep(Math.max(...recent.map((c) => c.high)), filters.tickSize, filters.tickDecimals, 'up');
+  const { lower, upper } = rangeBounds(recent, filters);
   const atrValue = atr(candles, config.atrPeriod).at(-1);
   if (atrValue === undefined || !Number.isFinite(atrValue) || atrValue <= 0) {
     return reject('invalid_input', 'No se pudo calcular el ATR con las velas recibidas.');

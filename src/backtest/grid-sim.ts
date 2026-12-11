@@ -4,24 +4,11 @@
 // Funciones puras: sin red, base, reloj ni logs.
 import type { GridPlan } from '../strategies/grid-neutral/plan.js';
 import { feeUsdt, fundingPaymentUsdt, marketFillPrice } from './costs.js';
+import { bookPnl, fillBuysDownTo, fillSellsUpTo, nearestLevelIndex, signedQuantity } from './grid-book.js';
 import type { ClosedPosition, Costs, ExitReason, FundingCharge, GridPosition, SimCandle, StepResult } from './types.js';
 
 /** Posición de trabajo: el recorrido de una vela la modifica en una copia, nunca la que recibió. */
 type Draft = { -readonly [K in keyof GridPosition]: GridPosition[K] };
-
-/** Cantidad firmada: positiva si está larga, negativa si está corta. */
-function signedQuantity(grid: GridPosition): number {
-  return grid.quantityPerGrid * (grid.initialEmpty - grid.empty);
-}
-
-/** Índice del nivel más cercano a `price` (el de abajo si empata): el que Binance deja vacío al arrancar. */
-function nearestLevelIndex(levels: readonly number[], price: number): number {
-  let best = 0;
-  levels.forEach((level, index) => {
-    if (Math.abs(level - price) < Math.abs((levels[best] ?? level) - price)) best = index;
-  });
-  return best;
-}
 
 /**
  * Abre la posición con la apertura de `openCandle` como precio inicial: el nivel más cercano queda vacío, hay
@@ -48,43 +35,6 @@ export function openGrid(plan: GridPlan, openCandle: SimCandle): GridPosition {
     cycles: 0,
     riskUsdt: plan.maxLossUsdt,
   };
-}
-
-/** Nivel `index`; los índices los acota quien llama. */
-function levelAt(grid: Draft, index: number): number {
-  const level = grid.levels[index];
-  if (level === undefined) throw new RangeError(`Nivel ${index} fuera de la grilla de ${grid.levels.length} niveles.`);
-  return level;
-}
-
-/** Llena la compra del nivel `empty − 1` (maker, a su precio): el nivel vacío baja uno. */
-function fillBuy(grid: Draft, costs: Costs): void {
-  const price = levelAt(grid, grid.empty - 1);
-  if (grid.empty > grid.initialEmpty) grid.cycles += 1;
-  grid.cash -= grid.quantityPerGrid * price;
-  grid.feesUsdt += feeUsdt(price, grid.quantityPerGrid, costs.makerFeeRate);
-  grid.empty -= 1;
-  grid.fills += 1;
-}
-
-/** Llena la venta del nivel `empty + 1` (maker, a su precio): el nivel vacío sube uno. */
-function fillSell(grid: Draft, costs: Costs): void {
-  const price = levelAt(grid, grid.empty + 1);
-  if (grid.empty < grid.initialEmpty) grid.cycles += 1;
-  grid.cash += grid.quantityPerGrid * price;
-  grid.feesUsdt += feeUsdt(price, grid.quantityPerGrid, costs.makerFeeRate);
-  grid.empty += 1;
-  grid.fills += 1;
-}
-
-/** Llena las compras que un movimiento hasta `low` atraviesa (nivel > low). */
-function fillBuysDownTo(grid: Draft, low: number, costs: Costs): void {
-  while (grid.empty > 0 && levelAt(grid, grid.empty - 1) > low) fillBuy(grid, costs);
-}
-
-/** Llena las ventas que un movimiento hasta `high` atraviesa (nivel < high). */
-function fillSellsUpTo(grid: Draft, high: number, costs: Costs): void {
-  while (grid.empty < grid.levels.length - 1 && levelAt(grid, grid.empty + 1) < high) fillSell(grid, costs);
 }
 
 /** Salida de la posición dentro de un recorrido: motivo y precio de referencia, antes del deslizamiento. */
@@ -197,5 +147,5 @@ export function closeGridAtClose(grid: GridPosition, candle: SimCandle, reason: 
  * comisiones ya pagadas, más el funding acumulado. No descuenta la comisión de cierre.
  */
 export function markGridToMarket(grid: GridPosition, price: number): number {
-  return grid.cash + signedQuantity(grid) * price - grid.feesUsdt + grid.fundingUsdt;
+  return bookPnl(grid, price);
 }

@@ -1,35 +1,13 @@
 // Parámetros de la estrategia de tendencia de 1h con retroceso (TB-40/TB-43, hipótesis docs/validation/hypotheses/TB-40-tendencia-y-grid-btc.md),
 // con su riesgo propio, validados con Zod. No confundir con `trend.ts` (tendencia diaria, Donchian).
 import { z } from 'zod';
-import { parseRiskConfig, riskConfigSchema } from './risk.js';
+import { intradayRiskOverrides, intradayRiskSchema, scheduleSchema } from './intraday.js';
+import { parseRiskConfig } from './risk.js';
 
 const positiveInt = z.number().int().positive();
 
-/**
- * Valores de riesgo propios de la tendencia de 1h: solo los que cambian respecto de `defaultRiskConfig` (el DCA y el papel
- * no se tocan). El resto (comisión taker, deslizamiento, `minRewardRisk`, `maxCostToProfitRatio`, etc.) queda con los por defecto.
- */
-export const trendRiskOverrides = {
-  /** 1% del capital por operación. */
-  riskPerTrade: 0.01,
-  /** 3 pérdidas seguidas en el día UTC bloquean el resto del día. */
-  maxConsecutiveLossesPerDay: 3,
-  /** Pérdida neta del día UTC de 3% del capital a las 00:00 UTC bloquea el resto del día. */
-  maxDailyLossPct: 0.03,
-  /** Apalancamiento máximo 5x. */
-  maxLeverage: 5,
-} as const;
-
-/** Completa el riesgo con los valores propios de la tendencia; lo que el usuario pase manda, y pasa por los topes duros de `riskConfigSchema`. */
-const trendRiskSchema = z.preprocess(
-  (value) => {
-    if (value === undefined) return { ...trendRiskOverrides };
-    // Un objeto se combina con los valores propios; cualquier otro valor pasa tal cual para que `riskConfigSchema` lo rechace.
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) return { ...trendRiskOverrides, ...value };
-    return value;
-  },
-  riskConfigSchema,
-);
+/** Valores de riesgo propios de la tendencia de 1h: son los intradía comunes de TB-40 (`intraday.ts`), con el mismo nombre de siempre. */
+export const trendRiskOverrides = intradayRiskOverrides;
 
 /** Parámetros de la tendencia de 1h. Cambiar cualquiera de estos valores es una variante del protocolo de validación. */
 export const trendPullbackConfigSchema = z
@@ -60,7 +38,7 @@ export const trendPullbackConfigSchema = z
      */
     entryWindowCandles: positiveInt.default(200),
     /** Riesgo propio de la estrategia (ver `trendRiskOverrides`); se completa con `defaultRiskConfig` y respeta sus topes duros. */
-    risk: trendRiskSchema,
+    risk: intradayRiskSchema,
     /** Capital inicial del backtest, en USDT (compuesto, sin escalera ni pausa). */
     initialCapital: z.number().positive().default(100),
     /** Profit factor (en USDT) mínimo para aprobar, criterio de la hipótesis. */
@@ -68,17 +46,7 @@ export const trendPullbackConfigSchema = z
     /** Días de velas de 15m para el percentil del ATR del contexto de cada operación (solo informativo, no decide nada). */
     atrPercentileDays: positiveInt.default(30),
     /** Franja horaria informativa del CEO: no filtra operaciones, solo marca `inSchedule` en el contexto. */
-    schedule: z
-      .strictObject({
-        /** Zona horaria IANA en la que se lee la franja. */
-        timeZone: z.string().min(1).default('America/Asuncion'),
-        /** Hora de inicio, incluida (0 a 23). */
-        fromHour: z.number().int().min(0).max(23).default(9),
-        /** Hora de fin, excluida (1 a 24). */
-        toHour: z.number().int().min(1).max(24).default(23),
-      })
-      .refine((s) => s.fromHour < s.toHour, { message: 'fromHour tiene que ser menor que toHour', path: ['fromHour'] })
-      .default({ timeZone: 'America/Asuncion', fromHour: 9, toHour: 23 }),
+    schedule: scheduleSchema,
   })
   .refine((c) => c.entryWindowCandles >= 10 * Math.max(c.rsiPeriod, c.atrPeriod), {
     message: 'entryWindowCandles tiene que ser mayor o igual que 10 × max(rsiPeriod, atrPeriod)',

@@ -20,8 +20,23 @@ export { loadBacktestData } from './data.js';
 export type { DataRequest } from './data.js';
 export { assembleIntradayData, loadIntradayData } from './intraday-data.js';
 export type { IntradayData, IntradayHistoryConfigs, IntradayInterval, IntradayRequest, RawIntradayData } from './intraday-data.js';
+export { runIntradayBacktest } from './intraday-core.js';
+export type { DecisionView, IntradayRunResult, IntradayRunSpec, IntradayStrategy, StrategyDecision } from './intraday-core.js';
 export { runTrendBacktest } from './intraday-engine.js';
 export type { GapSkips, TrendRunResult, TrendRunSpec, TrendTrade } from './intraday-engine.js';
+export { runGridHourlyBacktest } from './intraday-grid-hourly.js';
+export type { GridHourlyGapSkips, GridHourlyRunResult, GridHourlyRunSpec, GridHourlyTrade } from './intraday-grid-hourly.js';
+export { buildGridHourlyContext, lastAtr } from './grid-hourly-context.js';
+export type { GridHourlyContext, GridHourlyContextInput } from './grid-hourly-context.js';
+export {
+  applyHourlyGridFunding,
+  closeHourlyGridAtClose,
+  closeHourlyGridAtOpen,
+  markHourlyGrid,
+  openHourlyGrid,
+  stepHourlyGrid,
+} from './grid-hourly-sim.js';
+export type { HourlyGridClosed, HourlyGridPosition, OpenHourlyGridResult, StepHourlyGridResult } from './grid-hourly-sim.js';
 export { atrPercentSeries, atrPercentile, atrVariantPrices, buildTrendContext, dailyRelation, localTimeOf } from './trend-context.js';
 export type { DailyTrendRelation, LocalTime, TrendContext, TrendContextInput } from './trend-context.js';
 export {
@@ -53,6 +68,25 @@ export type {
   TrendVerdictResult,
   VerdictCondition,
 } from './trend-report.js';
+export {
+  GRID_HOURLY_EXIT_REASONS,
+  GRID_HOURLY_FILL_RULES,
+  GRID_HOURLY_REPORT_SCHEMA_VERSION,
+  buildGridHourlyReport,
+  gridHourlyReportJson,
+  gridHourlyRunReport,
+  renderGridHourlyReport,
+} from './grid-hourly-report.js';
+export type {
+  GridHourlyInformative,
+  GridHourlyReport,
+  GridHourlyReportConfig,
+  GridHourlyReportInput,
+  GridHourlyRunReport,
+  GridHourlyStats,
+} from './grid-hourly-report.js';
+export { intradayVerdict } from './intraday-report.js';
+export type { DiscardGroupSpec, DiscardsReport, IntradayReportConfig, IntradayStats, IntradayVerdict, IntradayVerdictResult } from './intraday-report.js';
 export { runBacktest } from './engine.js';
 export type {
   BacktestTrade,

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { StudyConfigs } from './study.js';
 
 /** Estrategias que se cuentan. */
-const STRATEGIES = ['grid', 'dca', 'breakout', 'trend'] as const;
+const STRATEGIES = ['grid', 'dca', 'breakout', 'trend', 'grid1h'] as const;
 type CountedStrategy = (typeof STRATEGIES)[number];
 
 const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -28,8 +28,8 @@ const variantRecordSchema = z.strictObject({
 export type VariantRecord = z.infer<typeof variantRecordSchema>;
 
 /** Variantes probadas por estrategia en los períodos que se superponen con el pedido. */
-/** `breakout` y `trend` solo aparecen si se pidieron en la consulta (así el conteo de Grid y DCA no cambia). */
-export type VariantCount = Record<'grid' | 'dca', number> & { breakout?: number; trend?: number };
+/** `breakout`, `trend` y `grid1h` solo aparecen si se pidieron en la consulta (así el conteo de Grid y DCA no cambia). */
+export type VariantCount = Record<'grid' | 'dca', number> & { breakout?: number; trend?: number; grid1h?: number };
 
 /** Estrategias y período (AAAA-MM-DD, inclusive) del que se quiere el conteo. */
 export interface VariantQuery {
@@ -70,7 +70,12 @@ export function variantLine(record: VariantRecord): string {
  * `[from, to]` (superposición inclusive: compartir un solo día cuenta). Las estrategias no pedidas quedan en 0.
  */
 export function countVariants(records: readonly VariantRecord[], query: VariantQuery): VariantCount {
-  const counts: VariantCount = { grid: 0, dca: 0, ...(query.strategies.includes('breakout') ? { breakout: 0 } : {}), ...(query.strategies.includes('trend') ? { trend: 0 } : {}) };
+  const counts: VariantCount = {
+    grid: 0, dca: 0,
+    ...(query.strategies.includes('breakout') ? { breakout: 0 } : {}),
+    ...(query.strategies.includes('trend') ? { trend: 0 } : {}),
+    ...(query.strategies.includes('grid1h') ? { grid1h: 0 } : {}),
+  };
   for (const record of records) {
     if (record.from > query.to || query.from > record.to) continue;
     for (const strategy of query.strategies) counts[strategy] = (counts[strategy] ?? 0) + (record.tried[strategy] ?? 0);
@@ -137,5 +142,27 @@ export function trendVariantRecordOf(run: TrendVariantRun, at: number): VariantR
     to: run.to,
     tried: { trend: 1 },
     params: { trendStop: run.stop, capital: 'compound' },
+  };
+}
+
+/** La corrida del grid de 1h (TB-44): un par, la ventana del rango en horas (24 o 48) y fechas AAAA-MM-DD. */
+export interface GridHourlyVariantRun {
+  symbol: string;
+  from: string;
+  to: string;
+  windowHours: 24 | 48;
+}
+
+/** Registro de una corrida del grid de 1h: cuenta 1 variante de `grid1h`, aparte del Grid de 4h (`grid`). */
+export function gridHourlyVariantRecordOf(run: GridHourlyVariantRun, at: number): VariantRecord {
+  return {
+    at: new Date(at).toISOString(),
+    strategies: ['grid1h'],
+    mode: 'single',
+    symbols: [run.symbol],
+    from: run.from,
+    to: run.to,
+    tried: { grid1h: 1 },
+    params: { gridWindowHours: run.windowHours, capital: 'compound' },
   };
 }

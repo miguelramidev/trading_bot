@@ -38,7 +38,7 @@ pnpm backtest --strategy all --symbol all --from 2024-12-01 --to 2026-11-30
 
 | Opción | Qué hace | Por defecto |
 | --- | --- | --- |
-| `--strategy` | `grid`, `dca`, `breakout` o `all` (`all` corre las estrategias habilitadas: hoy solo DCA; el Grid está en pausa y el breakout archivado) | obligatoria |
+| `--strategy` | `grid`, `dca`, `breakout` o `all` (`all` corre las estrategias habilitadas: hoy solo DCA; el Grid está en pausa y el breakout archivado). `trend` y `grid1h` tienen su propio lector y sus opciones (secciones "Tendencia de 1h" y "Grid de 1h"; `all` no las incluye) | obligatoria |
 | `--symbol` | Un par en USDT (`SOLUSDT`) o `all` (los pares de `src/config/market.ts`). Todos los pares comparten una cuenta | obligatoria |
 | `--from` | Primer día (`AAAA-MM-DD`, UTC) | obligatoria |
 | `--to` | Último día, inclusive. Nunca pasa de la última vela de 4h cerrada | obligatoria |
@@ -194,6 +194,68 @@ Cada corrida (`RunReport`) trae: `params`, `capitalMode`, `period`, `endReason`,
 
 Huecos: `candleGaps` y `fundingGaps` dicen dónde faltan datos. En un hueco de funding no se cobra nada, que es lo optimista: si hay muchos, desconfiá del resultado.
 
+## Grid de 1h (TB-40, TB-44)
+
+Las variantes 3 y 4 de la hipótesis de TB-40: un grid neutral sobre el rango de las últimas 24 o 48 velas de 1h de BTCUSDT. Corre en el mismo **motor intradía** que la tendencia (`src/backtest/intraday-core.ts`: reloj de 5m, un solo lugar, capital compuesto de 100 USDT, límite diario de `risk/`), con la estrategia `runGridHourlyBacktest` (`src/backtest/intraday-grid-hourly.ts`). No es el Grid de 4h (en pausa, `--strategy grid`). Las reglas están en `docs/strategy.md` (sección "Grid de 1h"); el diseño, en `docs/design/TB-44-backtest-grid-1h-btc.md`; la hipótesis, en `docs/validation/hypotheses/TB-40-tendencia-y-grid-btc.md`.
+
+```bash
+pnpm backtest --strategy grid1h --symbol BTCUSDT --grid-window 24 --from 2021-01-01 --to <AAAA-MM-DD>
+pnpm backtest --strategy grid1h --symbol BTCUSDT --grid-window 48 --from 2021-01-01 --to <AAAA-MM-DD>
+```
+
+- `--grid-window 24|48` es obligatoria (cualquier otro valor da error) y fija el rango en velas de 1h. Cada corrida cuenta como **una variante `grid1h`** en el protocolo de la sección 7, aparte de `grid` (24 y 48 sobre el mismo período suman 2). Esas 2 variantes `grid1h` son parte de las 4 que prevé la hipótesis de TB-40, junto con las 2 de la tendencia (A y B).
+- `--symbol` es un solo par en USDT (`all` da error). `--to` es inclusivo y se recorta a la última vela de 5m de la caché.
+- No admite `--mode`, `--capital`, `--trend-variant` ni las opciones del DCA, el Grid de 4h (`--grid-range` incluida) y el breakout. `--grid-window` da error sin `--strategy grid1h`. `--strategy all` no incluye `grid1h`.
+- La corrida es siempre continua y con capital compuesto, con costos normales y con costos ×2 sobre las mismas señales.
+
+**Datos que necesita** (velas de 5m, 15m, 1h y 1d, funding y filtros; no hacen falta las de 4h). Los mismos que la tendencia, salvo que acá el 15m y el 5m empiezan en `--from` y el 1h necesita 1000 velas (unos 42 días) de calentamiento para el ADX. Para `--from 2021-01-01`:
+
+```bash
+pnpm candles:sync --symbol BTCUSDT --interval 1h --from 2020-11-19
+pnpm candles:sync --symbol BTCUSDT --interval 15m --interval 5m --from 2021-01-01
+pnpm candles:sync --symbol BTCUSDT --interval 1d --from 2020-06-15
+pnpm funding:sync --symbol BTCUSDT --from 2020-12-31
+```
+
+Si ya bajaste los datos de la tendencia con esas fechas, alcanzan (empiezan antes). Si falta algo, el comando termina con el error y dice qué correr y con qué fecha.
+
+**Cómo se simula** (reglas fijadas por la hipótesis y por las decisiones del CEO en el diseño):
+
+- **Decide en cada cierre de 1h**, con el régimen de 1h (ADX menor que 20), el rango de las últimas 24 o 48 velas (la de la decisión incluida) y el cierre estrictamente dentro del rango. Abre en la apertura de la vela de 5m siguiente; si esa apertura cae en el piso, en el techo o más allá, no abre (`open_out_of_range`).
+- **Llenado:** como el Grid de 4h, las órdenes se llenan solo si el precio las **atraviesa**, con comisión maker, y cada vela de 5m simula los dos recorridos (apertura→máximo→mínimo→cierre y el inverso) con a lo sumo un ciclo por intervalo.
+- **Salidas por PnL total del grid** (ganancias realizadas netas de maker, más el inventario a precio de mercado, más el funding), no por precio:
+  - **stop** con PnL ≤ −1,5% del capital del grid (es el 1R);
+  - **take profit** con PnL ≥ +3% del capital del grid;
+  - **fuera de rango** (`out_of_range`) si una vela de 15m **cierra** por encima del techo o por debajo del piso: sale a mercado en la apertura de la vela de 5m siguiente. Una mecha fuera no cuenta.
+  - **fin de datos** (`end_of_data`): al cierre de la última vela de 5m.
+- **Cuando los dos recorridos de una vela difieren:** el stop sale si **cualquiera** lo toca (un TP seguido de un stop en el mismo recorrido cuenta como stop); el take profit solo si lo tocan **los dos**; entre dos salidas posibles se toma la de menor neto. Si no hay salida, la posición sigue con el estado del recorrido de menor patrimonio.
+- **Precio de salida:** a mercado, con deslizamiento en contra y comisión taker sobre la posición. El **stop** y el **take profit** salen en el primer precio donde el PnL llega al umbral, calculado con el inventario que había en ese momento (dentro de una vela, entre llenado y llenado), con deslizamiento y taker sobre ese inventario. Si la vela abre ya con el PnL pasado el umbral: el stop sale al precio de apertura; el take profit, al precio en que el PnL llega a +3%, sin la mejora del salto.
+- **Funding:** con las filas reales, a 5m. Una salida fuera de rango en la apertura de una hora de liquidación (00:00, 08:00, 16:00 UTC) paga esa fila: la posición estaba abierta.
+- **Un solo grid a la vez.** Tras un stop o un take profit dentro de la última vela de 5m de la hora, ese mismo cierre de 1h puede abrir otro; tras un fuera de rango, no (el lugar sigue ocupado hasta la apertura; se cuenta `risk:max_open_bots`).
+- **`risk/`:** el plan pasa por `evaluateSignal` con el riesgo propio de la tendencia y el grid (1% por operación, 3 pérdidas seguidas o −3% en el día UTC bloquean el resto del día, 5x). `cost_to_profit` se mide contra el take profit (+3% del capital del grid), no contra una vuelta de grilla como el Grid de 4h. No hay chequeo de liquidación.
+
+**Qué mide el informe.** Con costos normales y ×2, en total y por año (año UTC del cierre; el último es parcial):
+
+- cantidad de grids, % de aciertos, expectativa en USDT y en R, profit factor (USDT y R), peor racha, comisiones y funding;
+- **cerrados por motivo:** `take_profit`, `stop`, `out_of_range` y `end_of_data`;
+- **resultado total en %** (capital final contra inicial; por año, la suma de netos del año sobre el patrimonio al inicio del año) y **resultado promedio en %** por grid (neto sobre el capital del grid), duración promedio en horas;
+- drawdown máximo sobre el patrimonio valuado a mercado (cada 15m), `t` y operaciones necesarias.
+
+**Descartes**, en total y por año (año UTC de la decisión; los huecos con el grid abierto, el del instante del hueco). Las aperturas canceladas (`open_out_of_range`) o caídas (`entries_dropped`) se cuentan por año del instante donde pasan; la señal de la decisión sigue como tomada (no mira el futuro): menos de 4 grillas (`grid1h:range_too_narrow`, `grid1h:low_profit`), apalancamiento mayor que 5x (`grid1h:max_leverage`), apertura fuera del rango (`open_out_of_range`), costos sobre la ganancia (`risk:cost_to_profit`), límite diario (`risk:daily_losses`), lugar ocupado (`risk:max_open_bots`), huecos de datos (`skipped_gap`, `entries_dropped`, `open_trade_gaps_5m`, `open_trade_gaps_15m`) y el resto por código. Los "sin setup" (`regime_not_grid`, `range_width_out`, `close_outside_range`, `insufficient_candles`) se informan aparte. Con 100 USDT y el mínimo de cantidad de BTCUSDT, un precio alto dispara `grid1h:max_leverage`: es lo esperado, y por eso se cuenta por año. Los rangos de 1,5% a unos 1,63% de ancho pasan el chequeo de ancho pero nunca abren (con 0,40% de separación entran menos de 4 grillas): salen como `grid1h:range_too_narrow`.
+
+**Informativo, sin veredicto:** la franja de 09 a 23 h de Asunción (`context.inSchedule`), el tramo de validación (desde `from` + 70% del período, a las 00:00 UTC) y la fecha en que `stage_drawdown` habría pausado (`stageDrawdownWouldPauseAt`).
+
+**Cómo leer el veredicto.** Es el de la tendencia (`intradayVerdict`), sobre la corrida de costos normales. Cinco condiciones: expectativa en R mayor que 0; profit factor mayor que `minProfitFactor` (1,3, `src/config/grid-hourly.ts`); t mayor que `minTStatistic` con `n` suficiente (concluyente, sección 7); al menos `minTradesForApproval` operaciones; y drawdown menor que `maxDrawdownForApproval`. Resultado:
+
+| Resultado | Cuándo |
+| --- | --- |
+| `descartada` | La expectativa en R es negativa |
+| `aprobada` | Pasan las cinco |
+| `no concluyente` | Falla la significancia o la cantidad de operaciones (no hay ventaja demostrada: no habilita dinero real) |
+| `no aprobada` | Falla otra condición |
+
+**Salida:** el informe en la consola (qué mide, datos, variantes, resultado total y por año, costos ×2, descartes, informativo, veredicto y la ruta del JSON) y el JSON `data/backtest/<AAAAMMDD-HHmmss>-grid1h-<24|48>-<par>.json` (una línea, `schemaVersion: 1`, `kind: 'grid1h'`). Además de lo común con la tendencia, trae `rangeWindowHours`, `base` y `costsX2` (cada uno con `total` y `byYear`, ambos con `byExit`, y además `discards`, `noSetups`, `dataNotes`, `gapSkips`, `finalCapital` y `stageDrawdownWouldPauseAt`), `informative`, `verdict`, `grids` (cada grid con su `context`: apertura en Asunción, ADX de 1h, rango, ancho, niveles, apalancamiento, tendencia diaria, ATR de 1h, funding, llenados, ciclos y duración) y `equityDaily` (un punto por día UTC). La línea de la variante va a `variants.jsonl` con `strategies: ['grid1h']` y `params.gridWindowHours`.
+
 ## Tendencia de 1h (TB-40, TB-43)
 
 Es otro motor y otro comando: el **motor intradía** (`src/backtest/intraday-engine.ts`, `runTrendBacktest`) recorre el reloj de 5m, decide al cierre de cada vela de 15m con la lectura de la última vela de 1h cerrada (el **régimen de 1h**), entra a mercado en la apertura de la primera vela de 5m posterior, simula las salidas con velas de 5m y lleva una sola operación a la vez con **capital compuesto** (sin escalera ni pausa). Las reglas están en `docs/strategies/tendencia-btc/` y en `docs/strategy.md`; el diseño, en `docs/design/TB-43-backtest-tendencia-btc.md`; la hipótesis, en `docs/validation/hypotheses/TB-40-tendencia-y-grid-btc.md`.
@@ -225,6 +287,7 @@ Si falta algo, el comando termina con el error y dice qué correr. **Salida:** e
 - **Filtros de hoy en todo el período:** `minNotional` y `tickSize` son los del último `funding:sync` (`fetchedAt` en el JSON), aunque los precios hayan sido otros. Responde a las reglas que va a encontrar el CEO hoy.
 - **Último precio y no mark price para los stops:** Binance dispara los stops por mark price. La diferencia es chica en pares líquidos.
 - **Ambigüedad dentro de la vela de 1h:** no se sabe el orden del máximo y el mínimo. Se toma el peor caso (stop primero, atravesar para llenar, el peor recorrido en el Grid).
+- **Apalancamiento del grid de 1h:** se mide con el nocional de los N niveles de abajo del plan. Si la apertura cae cerca del piso, el lado corto real (las ventas de los niveles de arriba) puede pasar de 5x.
 - **Liquidación:** en el DCA se revisa solo en el precio de salida. En el Grid no se modela: supone que el plan pasó por `risk/` (hasta 5x y liquidación a por lo menos 2 veces la distancia del stop).
 - **Cobertura del funding:** `funding:sync` confirma la cobertura hasta 1 h antes de ahora. Una fila que Binance publique más tarde queda como hueco visible, no se inventa.
 - **Tasa de funding de decisión:** la última liquidada, no la estimada del próximo cobro que usa el bot en vivo (`premiumIndex`). Puede cambiar algún rechazo `funding_extreme` o `cost_to_profit` en el borde.

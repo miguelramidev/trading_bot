@@ -3,7 +3,7 @@
 // Montos en USDT; porcentajes como fracción (0.015 = 1,5%); fechas en milisegundos UTC.
 
 /** Estrategia que generó la operación (el breakout es una operación directa, sin bot de Binance). */
-export type MetricsStrategy = 'grid' | 'dca' | 'breakout' | 'trend';
+export type MetricsStrategy = 'grid' | 'dca' | 'breakout' | 'trend' | 'grid1h';
 
 /** Una operación cerrada. */
 export interface ClosedTrade {
