@@ -36,6 +36,7 @@ export function createBinanceReadClient(config: Pick<MarketConfig, 'restBaseUrl'
 }
 
 const SDK_INTERVAL: Record<Interval, DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum> = {
+  '5m': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_5m,
   '15m': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_15m,
   '1h': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_1h,
   '4h': DerivativesTradingUsdsFuturesRestAPI.KlineCandlestickDataIntervalEnum.INTERVAL_4h,

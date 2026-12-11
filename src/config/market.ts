@@ -1,6 +1,9 @@
 // Parámetros de la conexión a Binance y de las velas en memoria (TB-5), validados con Zod.
 import { z } from 'zod';
-import { INTERVALS } from '../exchange/types.js';
+import { INTERVALS, type Interval } from '../exchange/types.js';
+
+/** Temporalidades que admite el modo en vivo: todas menos `5m`, que es solo para el histórico de `candles:sync` (TB-41). */
+const LIVE_INTERVALS = INTERVALS.filter((interval): interval is Exclude<Interval, '5m'> => interval !== '5m');
 
 const positiveInt = z.number().int().positive();
 
@@ -13,7 +16,7 @@ export const marketConfigSchema = z
       .min(1)
       .default(['SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'NEARUSDT', 'AAVEUSDT']),
     /** Temporalidades en vivo; no vacía y sin repetidos. El DCA necesita la tendencia diaria, así que el modo papel sigue 1h, 4h y 1d. */
-    intervals: z.array(z.enum(INTERVALS)).min(1).default(['1h', '4h', '1d']),
+    intervals: z.array(z.enum(LIVE_INTERVALS)).min(1).default(['1h', '4h', '1d']),
     /** Velas por serie al arrancar y tope en memoria (Binance entrega hasta 1500 por pedido). */
     historyCandles: positiveInt.max(1500).default(1000),
     /** Base del REST de Binance. */
