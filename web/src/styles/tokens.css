@@ -1,0 +1,29 @@
+/* Tokens del panel de práctica (TB-46): un solo tema oscuro. Los componentes usan estas variables, nunca colores sueltos.
+   Los colores de los gráficos (--fondo, --texto, --alcista, --bajista, --ema-50, --ema-200) espejan CHART_COLORS de
+   src/chart/chart-options.ts: si se cambian acá, se cambian allá. Contraste: texto 4,5:1 o más; líneas y bordes 3:1 o más. */
+:root {
+  color-scheme: dark;
+
+  --fondo: #10141a;
+  --superficie: #161c24;
+  --texto: #c8cdd5;
+  --texto-suave: #98a2b0;
+  --borde: #6b7686;
+  --alcista: #26a69a;
+  --bajista: #ef5350;
+  --ema-50: #f5b83d;
+  --ema-200: #4aa3ff;
+  --foco: #ffd166;
+  --primario: #4aa3ff;
+  --sobre-primario: #0b0f14;
+
+  --fuente: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fuente-codigo: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --tamano-base: 15px;
+  --radio: 6px;
+  --espacio-1: 4px;
+  --espacio-2: 8px;
+  --espacio-3: 16px;
+  --espacio-4: 24px;
+  --alto-control: 36px;
+}

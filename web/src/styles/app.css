@@ -1,0 +1,355 @@
+/* Estilos del panel de práctica (TB-46). Solo variables de tokens.css; sin animaciones (la reproducción es el único movimiento). */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: var(--fuente);
+  font-size: var(--tamano-base);
+  line-height: 1.5;
+}
+
+h1,
+h2 {
+  margin: 0 0 var(--espacio-2);
+  line-height: 1.25;
+}
+
+h1 {
+  font-size: 1.6rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+}
+
+p {
+  margin: 0 0 var(--espacio-3);
+}
+
+a {
+  color: var(--primario);
+}
+
+code {
+  font-family: var(--fuente-codigo);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--texto-suave);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--foco);
+  outline-offset: 2px;
+}
+
+/* Estructura: todo el alto de la ventana; la pantalla de práctica (parte 5) ocupa el alto del <main> sin scroll de página. */
+.app {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  height: 100dvh;
+}
+
+.app__main {
+  min-height: 0;
+  overflow: auto;
+}
+
+.app-footer {
+  padding: var(--espacio-2) var(--espacio-3);
+  border-top: 1px solid var(--borde);
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+.app-footer p {
+  margin: 0;
+}
+
+.screen {
+  padding: var(--espacio-4);
+}
+
+.home {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+/* Botones: HTML nativo, de 36 px de alto como mínimo (el diseño pide 32 px). */
+button {
+  min-height: var(--alto-control);
+  padding: 0 var(--espacio-3);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background: var(--superficie);
+  color: var(--texto);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  color: var(--texto-suave);
+  cursor: not-allowed;
+}
+
+.button--primary {
+  border-color: var(--primario);
+  background: var(--primario);
+  color: var(--sobre-primario);
+  font-weight: 600;
+}
+
+.button--primary:disabled {
+  border-color: var(--borde);
+  background: var(--superficie);
+  color: var(--texto-suave);
+}
+
+.button--secondary {
+  background: transparent;
+}
+
+/* Tarjetas */
+.card {
+  margin-bottom: var(--espacio-3);
+  padding: var(--espacio-3);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background: var(--superficie);
+}
+
+.card--problem {
+  border-color: var(--bajista);
+}
+
+.actions,
+.dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--espacio-2);
+}
+
+/* Esqueleto: estático, sin animación. */
+.skeleton {
+  height: 1rem;
+  margin-bottom: var(--espacio-2);
+  border-radius: var(--radio);
+  background: var(--borde);
+  opacity: 0.4;
+}
+
+.skeleton--title {
+  width: 40%;
+  height: 1.25rem;
+}
+
+/* Comandos para copiar */
+.commands {
+  margin: 0 0 var(--espacio-3);
+  padding: 0;
+  list-style: none;
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--espacio-2);
+  margin-bottom: var(--espacio-2);
+  padding: var(--espacio-2);
+  border-radius: var(--radio);
+  background: var(--fondo);
+}
+
+.command button {
+  flex: none;
+}
+
+/* Diálogos */
+.dialog {
+  max-width: 480px;
+  padding: var(--espacio-4);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background: var(--superficie);
+  color: var(--texto);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+/* Rótulos de los paneles de los gráficos (los crea chart/practice-charts.ts; los colores de las EMA, RSI y ADX los pone el controlador). */
+.chart-legend {
+  font-family: var(--fuente);
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+/* Pantalla de práctica: todo el alto del <main>, sin scroll de página. */
+.app__main:has(.practice) {
+  overflow: hidden;
+}
+
+.practice {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* El cuerpo ocupa lo que sobra, haya o no barra de avisos (con filas de grilla fijas, el cuerpo caía en una fila "auto" y medía 0 de alto). */
+.practice__body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--espacio-3);
+  padding: var(--espacio-2) var(--espacio-3);
+  border-bottom: 1px solid var(--borde);
+}
+
+.topbar p {
+  margin: 0;
+}
+
+.topbar__price {
+  margin-left: auto !important;
+  font-weight: 600;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: var(--espacio-3);
+  padding: var(--espacio-2) var(--espacio-3);
+  border-bottom: 1px solid var(--borde);
+}
+
+.controls__speed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--espacio-2);
+}
+
+.controls__speed button {
+  min-width: var(--alto-control);
+  padding: 0;
+}
+
+.controls__spacer {
+  flex: 1;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--espacio-3);
+  padding: var(--espacio-2) var(--espacio-3);
+  border-bottom: 1px solid var(--borde);
+  background: var(--superficie);
+}
+
+.notice--error {
+  border-bottom-color: var(--bajista);
+}
+
+.charts {
+  position: relative;
+  display: grid;
+  grid-template-rows: 55fr 45fr;
+  min-width: 0;
+  min-height: 0;
+}
+
+.charts__box {
+  position: relative;
+  min-height: 0;
+  border-bottom: 1px solid var(--borde);
+}
+
+.charts__canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.charts__recenter {
+  position: absolute;
+  top: var(--espacio-2);
+  right: var(--espacio-2);
+  z-index: 5;
+}
+
+.charts__loading {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  padding: var(--espacio-4);
+  background: var(--fondo);
+}
+
+.side-panel {
+  min-height: 0;
+  padding: var(--espacio-3);
+  overflow: auto;
+  border-left: 1px solid var(--borde);
+}
+
+.side-panel__shortcuts {
+  margin: 0 0 var(--espacio-3);
+  padding: 0;
+  list-style: none;
+}
+
+.side-panel__shortcuts li {
+  margin-bottom: var(--espacio-1);
+}
+
+kbd {
+  padding: 0 var(--espacio-1);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  font-family: var(--fuente-codigo);
+}
+
+.shortcuts-table {
+  margin-bottom: var(--espacio-3);
+  border-collapse: collapse;
+}
+
+.shortcuts-table th,
+.shortcuts-table td {
+  padding: var(--espacio-1) var(--espacio-3) var(--espacio-1) 0;
+  text-align: left;
+  font-weight: normal;
+}

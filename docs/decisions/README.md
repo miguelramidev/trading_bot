@@ -2,6 +2,7 @@
 
 Una línea por nota, la más nueva arriba. La oficina lee este índice al empezar y abre solo las notas que vienen al caso.
 
+- 2026-12-11 · TB-46 · [Panel de práctica: decisiones del cliente y pendientes](2026-12-11-tb-46-panel-de-practica-decisiones-del-cliente-y-pendien.md)
 - 2026-12-11 · TB-44 · [Grid de 1h archivado: pierde de forma consistente](2026-12-11-tb-44-grid-de-1h-archivado-pierde-de-forma-consistente.md)
 - 2026-12-11 · TB-44 · [Grid 1h: TP exacto por sub-tramo y grids que no abren](2026-12-11-tb-44-grid-1h-tp-exacto-por-sub-tramo-y-grids-que-no-abr.md)
 - 2026-12-10 · TB-38 · [Modo papel multi-máquina: turno atado a la corrida y reloj entero para Binance](2026-12-10-tb-38-modo-papel-multi-maquina-turno-atado-a-la-corrida-.md)
