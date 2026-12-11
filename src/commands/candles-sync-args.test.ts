@@ -1,6 +1,6 @@
 // Tests de parseCandlesSyncArgs: valores por defecto, --to como día inclusivo topado al reloj, repetidos y errores de argumentos.
 import { describe, expect, it } from 'vitest';
-import { CandlesSyncArgsError, FUNDING_SYNC_USAGE, parseCandlesSyncArgs } from './candles-sync-args.js';
+import { CANDLES_SYNC_USAGE, CandlesSyncArgsError, FUNDING_SYNC_USAGE, parseCandlesSyncArgs } from './candles-sync-args.js';
 
 const defaults = { symbols: ['SOLUSDT', 'BTCUSDT'], intervals: ['1h', '4h'] } as const;
 const NOW = Date.UTC(2026, 11, 9, 12, 30);
@@ -51,6 +51,20 @@ describe('parseCandlesSyncArgs: valores válidos', () => {
     expect(parse('--from', '2026-12-01', '--interval', '1d').intervals).toEqual(['1d']);
   });
 
+  it('acepta la temporalidad de 5 minutos (5m), sola o junto a otras', () => {
+    expect(parse('--from', '2026-12-01', '--interval', '5m').intervals).toEqual(['5m']);
+    expect(parse('--from', '2026-12-01', '--interval', '5m', '--interval', '1d', '--interval', '5m').intervals).toEqual(['5m', '1d']);
+  });
+
+  it('acepta BTCUSDT aunque no esté en los pares por defecto, con 5m', () => {
+    const request = parse('--from', '2020-07-01', '--symbol', 'BTCUSDT', '--interval', '5m');
+    expect(request).toEqual({ symbols: ['BTCUSDT'], intervals: ['5m'], from: Date.UTC(2020, 6, 1), to: NOW });
+  });
+
+  it('el uso de candles:sync lista 5m entre las temporalidades', () => {
+    expect(CANDLES_SYNC_USAGE).toContain('--interval <5m|15m|1h|4h|1d>');
+  });
+
   it('acepta símbolos con números como 1000PEPEUSDT', () => {
     expect(parse('--from', '2026-12-01', '--symbol', '1000pepeusdt').symbols).toEqual(['1000PEPEUSDT']);
   });
@@ -88,8 +102,8 @@ describe('parseCandlesSyncArgs: errores', () => {
     expectError(['--from', '2027-01-01', '--to', '2027-02-01'], /--from debe ser anterior/);
   });
 
-  it.each(['5m', '1w', '1H', '', '60'])('rechaza la temporalidad "%s"', (text) => {
-    expectError(['--from', '2026-12-01', '--interval', text], /--interval debe ser uno de 15m, 1h, 4h, 1d/);
+  it.each(['3m', '1w', '1H', '5M', '', '60'])('rechaza la temporalidad "%s"', (text) => {
+    expectError(['--from', '2026-12-01', '--interval', text], /--interval debe ser uno de 5m, 15m, 1h, 4h, 1d/);
   });
 
   it.each(['USDT', 'SOLUSD', 'SOL/USDT', 'SOL-USDT', 'SOL USDT', '', 'sol_usdt', 'SOLUSDT;DROP', 'SOLÑUSDT'])(
@@ -149,7 +163,7 @@ describe('parseCandlesSyncArgs: modo funding (allowInterval: false)', () => {
 
   it('sin --from muestra el uso de funding, no el de velas', () => {
     expect(() => funding()).toThrow(FUNDING_SYNC_USAGE);
-    expect(() => funding()).not.toThrow(/--interval <15m/);
+    expect(() => funding()).not.toThrow(/--interval/);
   });
 
   it('el uso de funding no menciona --interval', () => {
@@ -162,6 +176,10 @@ describe('parseCandlesSyncArgs: modo funding (allowInterval: false)', () => {
     expect(request.symbols).toEqual(['ETHUSDT']);
     expect(request.from).toBe(Date.UTC(2026, 11, 1));
     expect(request.to).toBe(Date.UTC(2026, 11, 3, 23, 59, 59, 999));
+  });
+
+  it('funding:sync acepta BTCUSDT', () => {
+    expect(funding('--from', '2020-12-31', '--symbol', 'BTCUSDT').symbols).toEqual(['BTCUSDT']);
   });
 
   it('por defecto (sin opciones) sigue aceptando --interval', () => {

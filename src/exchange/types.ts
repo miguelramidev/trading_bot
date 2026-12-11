@@ -2,14 +2,15 @@
 // Los usan el resto del bot y los tests; ningún otro módulo importa el SDK de Binance.
 import type { Logger } from 'pino';
 
-/** Temporalidades soportadas. '15m' queda para `candles:sync` (TB-6); '1d' (día UTC, abre 00:00) es para el filtro de tendencia diaria (TB-30); el bot en vivo usa 1h y 4h. */
-export const INTERVALS = ['15m', '1h', '4h', '1d'] as const;
+/** Temporalidades soportadas. '5m' (TB-41) y '15m' (TB-6) quedan para `candles:sync`; '1d' (día UTC, abre 00:00) es para el filtro de tendencia diaria (TB-30); el modo papel sigue 1h, 4h y 1d. */
+export const INTERVALS = ['5m', '15m', '1h', '4h', '1d'] as const;
 
 /** Temporalidad de una vela. */
 export type Interval = (typeof INTERVALS)[number];
 
 /** Duración de cada temporalidad en milisegundos. */
 export const INTERVAL_MS: Record<Interval, number> = {
+  '5m': 5 * 60 * 1000,
   '15m': 15 * 60 * 1000,
   '1h': 60 * 60 * 1000,
   '4h': 4 * 60 * 60 * 1000,
