@@ -153,6 +153,10 @@ Estrategia propia del CEO para BTCUSDT, de operación directa (sin bot de Binanc
 
 Estrategia propia del CEO para BTCUSDT: un Futures Grid neutral sobre el rango de las últimas 24 o 48 velas de 1h (las variantes 3 y 4 de la hipótesis de TB-40). **No es el Grid de 4h** de la sección 2 (en pausa, con stops por precio y parámetros propios en `src/config/grid.ts`): este sale por el resultado del grid. Función pura `planHourlyGrid` (`src/strategies/grid-hourly/`); parámetros en `src/config/grid-hourly.ts` (cada uno explicado; cambiarlos es otra variante del protocolo) y riesgo propio en `src/config/intraday.ts`, el mismo de la tendencia de 1h. Por ahora solo se prueba en el backtest (`pnpm backtest --strategy grid1h`, ver `docs/backtest.md`); el bot en vivo no la emite.
 
+### Estado: archivado (TB-44)
+
+El grid de 1h está **archivado**: el backtest lo descartó con las dos variantes (24 h: t −4,81, expectativa −0,316 R; 48 h: t −4,19, expectativa −0,316 R). El código (`planHourlyGrid`) queda y el backtest lo puede seguir corriendo con `--strategy grid1h`. Nota de la decisión: [TB-44, grid de 1h archivado](decisions/2026-12-11-tb-44-grid-de-1h-archivado-pierde-de-forma-consistente.md).
+
 **Cuándo hay plan.** Se decide en cada cierre de 1h, en este orden:
 
 1. **Régimen de 1h `grid`:** ADX de 1h menor que 20 (`src/regime/hourly.ts`). Si no, no hay setup.
