@@ -38,10 +38,18 @@ export const runs = pgTable(
     configHash: text('config_hash').notNull(),
     config: jsonb('config').notNull(),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
+    // Turno de la corrida (TB-38): una sola máquina escribe a la vez. Nulos = nadie lo tiene (filas anteriores o liberado).
+    leaseHolder: text('lease_holder'), // id de instancia que genera el bot al arrancar
+    leaseHost: text('lease_host'), // nombre de la máquina, para mostrarlo
+    leaseUntil: timestamptz('lease_until'), // vence solo si no se renueva
   },
   (t) => [
     check('runs_mode_check', sql`${t.mode} in ('paper', 'live')`),
     uniqueIndex('runs_one_open_per_mode').on(t.mode).where(sql`${t.endedAt} is null`),
+    check(
+      'runs_lease_all_or_none',
+      sql`(${t.leaseHolder} is null) = (${t.leaseUntil} is null) and (${t.leaseHolder} is null) = (${t.leaseHost} is null)`,
+    ),
   ],
 );
 

@@ -10,7 +10,20 @@ describe('parseEnv', () => {
       NODE_ENV: 'development',
       LOG_LEVEL: 'info',
       DATABASE_URL: DB,
+      MODE: 'paper',
     });
+  });
+
+  it('MODE=paper se acepta', () => {
+    expect(parseEnv({ DATABASE_URL: DB, MODE: 'paper' }).MODE).toBe('paper');
+  });
+
+  it('MODE=live falla con el mensaje exacto y nombra la variable', () => {
+    expect(() => parseEnv({ DATABASE_URL: DB, MODE: 'live' })).toThrow(/MODE: El modo real todavía no existe; el bot solo corre en papel/);
+  });
+
+  it.each(['real', 'PAPER', 'Live', 'papel'])('MODE=%s se rechaza por no ser un modo válido', (mode) => {
+    expect(() => parseEnv({ DATABASE_URL: DB, MODE: mode })).toThrow(/MODE/);
   });
 
   it('respeta NODE_ENV y LOG_LEVEL válidos', () => {

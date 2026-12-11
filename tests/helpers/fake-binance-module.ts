@@ -1,5 +1,5 @@
-// Reemplazo de src/exchange/index.ts para probar src/index.ts como subproceso sin red: devuelve el adaptador falso
-// con historial para cada serie. Escribe FAKE_WS_CLOSED al cerrar la suscripción. Con FAKE_BINANCE_FAIL=1 el REST falla.
+// Reemplazo de `createBinanceAdapter` para probar `runMain` sin red: devuelve el adaptador falso con historial para cada serie.
+// Con FAKE_BINANCE_FAIL=1 el REST falla; con FAKE_BINANCE_TIME_FAIL=1 el /time falla siempre (reloj real del bot).
 import type { MarketConfig } from '../../src/config/market.js';
 import { createServerClock } from '../../src/exchange/clock.js';
 import { INTERVAL_MS, type ExchangeAdapter, type ExchangeLogger } from '../../src/exchange/types.js';
@@ -18,17 +18,6 @@ export function createBinanceAdapter(
     }
   }
   if (process.env.FAKE_BINANCE_FAIL === '1') exchange.failKlines(1);
-  const subscribe = exchange.subscribeKlines.bind(exchange);
-  exchange.subscribeKlines = (series, handlers) => {
-    const subscription = subscribe(series, handlers);
-    return {
-      ...subscription,
-      close: async () => {
-        await subscription.close();
-        process.stdout.write('FAKE_WS_CLOSED\n');
-      },
-    };
-  };
   if (process.env.FAKE_BINANCE_TIME_FAIL === '1' && logger !== undefined) {
     // Reloj real del bot con un /time que siempre falla (red caída): el arranque tiene que seguir con offset 0.
     const clock = createServerClock(() => Promise.reject(new Error('fallo de prueba de /time')), {

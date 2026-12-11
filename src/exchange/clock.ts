@@ -52,7 +52,8 @@ export function createServerClock(fetchServerTime: () => Promise<number>, opts: 
   let offsetMs = 0;
   let measured = false;
   return {
-    now: () => systemNow() + offsetMs,
+    // Entero: el offset medido puede terminar en .5 (promedio de t0 y t1) y Binance rechaza `startTime`/`endTime` con decimales.
+    now: () => Math.floor(systemNow() + offsetMs),
     async sync() {
       let lastError: unknown;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {

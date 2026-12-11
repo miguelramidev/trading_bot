@@ -11,6 +11,10 @@ describe('paperConfig', () => {
       fundingLateRetryMs: 10000,
       lateAfterMs: 120000,
       replayWarnMs: 3000,
+      leaseTtlMs: 7200000,
+      dbStartRetries: 8,
+      dbStartBaseDelayMs: 2000,
+      dbStartMaxDelayMs: 60000,
       capitalMode: 'fixed',
     });
   });

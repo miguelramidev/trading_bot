@@ -3,6 +3,8 @@
 import { z } from 'zod';
 
 const positiveInt = z.number().int().positive();
+/** El turno se renueva en cada cierre de 1h: tiene que durar al menos dos para no vencer entre una renovación y la siguiente. */
+const MIN_LEASE_TTL_MS = 7_200_000;
 
 /** Parámetros del modo papel. Los valores son iniciales; los tiempos se ajustan con lo que muestren los logs. */
 export const paperConfigSchema = z.strictObject({
@@ -24,6 +26,21 @@ export const paperConfigSchema = z.strictObject({
   lateAfterMs: positiveInt.default(120_000),
   /** Un recálculo más lento que esto (ms) se registra como aviso. */
   replayWarnMs: positiveInt.default(3_000),
+  /**
+   * Vida (ms) del turno de la corrida (TB-38): una sola máquina escribe y notifica a la vez. Se renueva una vez por hora, en el cierre
+   * de 1h; si la máquina cae, el turno vence solo a las 2 horas y otra puede retomar la corrida.
+   */
+  leaseTtlMs: positiveInt
+    .refine((ms) => ms >= MIN_LEASE_TTL_MS, {
+      message: 'leaseTtlMs tiene que ser al menos 7_200_000 (2 horas): el turno se renueva solo una vez por hora, en el cierre de 1h',
+    })
+    .default(MIN_LEASE_TTL_MS),
+  /** Reintentos del arranque cuando la base no responde (TB-38): sin base no hay turno y el bot no arranca. Pasado el tope, termina con error. */
+  dbStartRetries: positiveInt.default(8),
+  /** Primera espera (ms) entre reintentos del arranque; se duplica en cada intento. */
+  dbStartBaseDelayMs: positiveInt.default(2_000),
+  /** Tope (ms) de la espera entre dos reintentos del arranque. Con los valores por defecto el arranque espera unos 4 minutos en total antes de rendirse. */
+  dbStartMaxDelayMs: positiveInt.default(60_000),
   /** Solo `fixed` en papel: el capital es `backtest.fixedCapital`. La escalera llega con el modo real. */
   capitalMode: z.literal('fixed').default('fixed'),
 });

@@ -140,6 +140,22 @@ const klineRowSchema = z
   .rest(z.unknown());
 
 const premiumShellSchema = z.array(z.looseObject({ symbol: z.string() }));
+
+/** Largo máximo del recorte del cuerpo que se incluye en el error de un parseo (los datos de mercado son públicos). */
+const BODY_EXCERPT_CHARS = 300;
+
+/**
+ * Valida el cuerpo de un endpoint; si no cumple, el error nombra el endpoint y un recorte del cuerpo recibido
+ * (por ejemplo `{code,msg}` de Binance), no solo el ZodError sin contexto.
+ */
+function parseBody<S extends z.ZodType>(endpoint: string, schema: S, data: unknown, sent?: object): z.output<S> {
+  const result = schema.safeParse(data);
+  if (result.success) return result.data;
+  const excerpt = (JSON.stringify(data) ?? String(data)).slice(0, BODY_EXCERPT_CHARS);
+  throw new Error(`Binance ${endpoint}: respuesta inesperada (${result.error.issues[0]?.message ?? 'inválida'}). Cuerpo: ${excerpt}${sent === undefined ? '' : `. Parámetros: ${JSON.stringify(sent)}`}`, {
+    cause: result.error,
+  });
+}
 const premiumSchema = z.object({
   symbol: z.string(),
   markPrice: decimal,
@@ -307,7 +323,7 @@ export function createBinanceRest(opts: BinanceRestOptions): BinanceRest {
       const data = await call(`klines ${symbol} ${interval}`, klinesWeight(limit), () =>
         client.klineCandlestickData({ symbol, interval: SDK_INTERVAL[interval], startTime, limit }),
       );
-      const rows = z.array(klineRowSchema).parse(data);
+      const rows = parseBody(`klines ${symbol} ${interval}`, z.array(klineRowSchema), data, { symbol, interval, startTime, limit });
       // Margen de la regla 4: una medición del reloj aceptada puede errar hasta `clockMaxRttMs / 2`.
       const now = clock.now();
       // Sin una medición válida el reloj es el local, sin corregir: no se puede confiar en el margen, así que la fila más
@@ -334,7 +350,8 @@ export function createBinanceRest(opts: BinanceRestOptions): BinanceRest {
 
     async getFunding(symbols) {
       const data = await call('premiumIndex', WEIGHT_PREMIUM_INDEX_ALL, () => client.markPrice());
-      const shell = premiumShellSchema.parse(data);
+      // premiumIndex devuelve un objeto si se pasa `symbol` y un arreglo si no: se normaliza a arreglo.
+      const shell = parseBody('premiumIndex', premiumShellSchema, Array.isArray(data) ? data : [data]);
       const result = new Map<string, Funding>();
       for (const symbol of symbols) {
         const raw = shell.find((s) => s.symbol === symbol);
@@ -348,7 +365,7 @@ export function createBinanceRest(opts: BinanceRestOptions): BinanceRest {
       const data = await call(`fundingRate ${symbol}`, WEIGHT_FUNDING_HISTORY, () =>
         client.getFundingRateHistory({ symbol, startTime, endTime, limit }),
       );
-      return z.array(fundingRateRowSchema).parse(data);
+      return parseBody(`fundingRate ${symbol}`, z.array(fundingRateRowSchema), data, { symbol, startTime, endTime, limit });
     },
   };
 }

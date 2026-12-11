@@ -55,6 +55,11 @@ export const envSchema = z.object({
       ctx.addIssue({ code: 'custom', message: (error as Error).message });
     }
   }),
+  /** Modo de ejecución. Por ahora solo existe el papel: `live` falla al arrancar hasta que exista el modo real. */
+  MODE: z
+    .enum(['paper', 'live'])
+    .default('paper')
+    .refine((mode) => mode === 'paper', { message: 'El modo real todavía no existe; el bot solo corre en papel' }),
 });
 
 /** Entorno ya validado y tipado. */

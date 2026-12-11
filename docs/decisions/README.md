@@ -2,6 +2,7 @@
 
 Una línea por nota, la más nueva arriba. La oficina lee este índice al empezar y abre solo las notas que vienen al caso.
 
+- 2026-12-10 · TB-38 · [Modo papel multi-máquina: turno atado a la corrida y reloj entero para Binance](2026-12-10-tb-38-modo-papel-multi-maquina-turno-atado-a-la-corrida-.md)
 - 2026-12-10 · TB-35 · [Modo papel: reejecutar el motor del backtest y no evaluar cierres incompletos](2026-12-10-tb-35-modo-papel-reejecutar-el-motor-del-backtest-y-no-e.md)
 - 2026-12-10 · TB-34 · [TB-34: breakout 1d archivado, DCA a papel; todo el período = corrida continua](2026-12-10-tb-34-tb-34-breakout-1d-archivado-dca-a-papel-todo-el-pe.md)
 - 2026-12-10 · TB-30 · [TB-30 y TB-31: velas de 1d directas, TP maker en operacion directa](2026-12-10-tb-30-tb-30-y-tb-31-velas-de-1d-directas-tp-maker-en-ope.md)
