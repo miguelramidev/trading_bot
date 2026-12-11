@@ -17,3 +17,7 @@ Los términos del proyecto con su significado exacto, y las palabras que no se u
 | **corrida fija** | Backtest con $50 constantes, sin pausa por drawdown. | |
 | **corrida escalera** | Backtest con la escalera de metas ($50 → $75 → $100, pausa a $35), informativo. | |
 | **señal emitida** | Evaluación con setup, la tome o la rechace la estrategia o `risk/`. Lo que no tiene setup no cuenta. | |
+| **tendencia de 1h** | La estrategia de operación directa de TB-40/TB-43 sobre BTCUSDT: dirección por el régimen de 1h, entrada en 15m por el cruce del RSI, stop por ATR (A) o por swing (B). Vive en `src/strategies/trend-pullback/`. | pullback, estrategia del CEO (a secas) |
+| **régimen de 1h** | La lectura de dirección (alcista, bajista o sin tendencia) con EMAs y ADX sobre la última vela de 1h cerrada, que usa la tendencia de 1h. No es el régimen de 4h del detector de `regime/` (lateral o tendencia). Vive en `src/regime/hourly.ts`. | tendencia horaria |
+| **swing confirmado** | Un mínimo (o máximo) local que ya tiene velas cerradas a los dos lados, así que no mira el futuro; el stop de la variante B va debajo del último mínimo confirmado (encima del máximo en un corto). | pivote (a secas), soporte |
+| **motor intradía** | El motor del backtest de la tendencia de 1h (`runTrendBacktest`): reloj de 5m, decisión al cierre de 15m, una operación y capital compuesto. No es el motor de 1h/4h del DCA y el Grid (`engine.ts`). | |

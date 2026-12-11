@@ -34,6 +34,8 @@ export interface ClosedResult {
   /** Momento del cierre: `Date` o milisegundos UTC. */
   closedAt: Date | number;
   outcome: 'win' | 'loss';
+  /** Neto de la operación en USDT. Solo hace falta si `maxDailyLossPct` está activo (si falta, la regla falla cerrado). */
+  netPnlUsdt?: number;
 }
 
 /** Estado de la cuenta que miran las reglas. Montos en USDT. */
@@ -46,6 +48,8 @@ export interface RiskState {
   stageStartCapital: number;
   /** Capital actual. */
   currentCapital: number;
+  /** Capital realizado a las 00:00 UTC del día de `now`. Solo hace falta si `maxDailyLossPct` está activo. */
+  dayStartCapital?: number;
   /** Pausa total. Se pone en `true` al recibir `pause: true` de `evaluateSignal`; solo el CEO lo vuelve a `false`. */
   paused: boolean;
   /** Ahora, como dato (`Date` o milisegundos UTC): las reglas no leen el reloj del sistema. */
@@ -167,11 +171,7 @@ function checkPause(state: RiskState, config: RiskConfig): RiskDecision | null {
 
 /** Racha más larga de pérdidas seguidas entre los resultados del día UTC de `now` (sin los posteriores a `now`), en orden de cierre. */
 function longestLossStreakToday(state: RiskState): number {
-  const now = toMs(state.now);
-  const today = Math.floor(now / MS_PER_DAY);
-  const results = state.closedResults
-    .filter((r) => toMs(r.closedAt) <= now && Math.floor(toMs(r.closedAt) / MS_PER_DAY) === today)
-    .sort((a, b) => toMs(a.closedAt) - toMs(b.closedAt));
+  const results = resultsToday(state).sort((a, b) => toMs(a.closedAt) - toMs(b.closedAt));
   let streak = 0;
   let longest = 0;
   for (const r of results) {
@@ -181,12 +181,37 @@ function longestLossStreakToday(state: RiskState): number {
   return longest;
 }
 
-function checkDailyLosses(state: RiskState, config: RiskConfig): RiskDecision | null {
-  if (longestLossStreakToday(state) < config.maxConsecutiveLossesPerDay) return null;
+/** Resultados del día UTC de `now`, sin los posteriores a `now`. */
+function resultsToday(state: RiskState): ClosedResult[] {
+  const now = toMs(state.now);
+  const today = Math.floor(now / MS_PER_DAY);
+  return state.closedResults.filter((r) => toMs(r.closedAt) <= now && Math.floor(toMs(r.closedAt) / MS_PER_DAY) === today);
+}
+
+/** Pérdida neta del día (TB-43): se rechaza si la suma de los netos del día es ≤ −`maxDailyLossPct` × capital a las 00:00 UTC. Falla cerrado si faltan datos. */
+function checkDailyLossPct(state: RiskState, maxDailyLossPct: number): RiskDecision | null {
+  const { dayStartCapital } = state;
+  const results = resultsToday(state);
+  const netOk = results.every((r) => r.netPnlUsdt !== undefined && Number.isFinite(r.netPnlUsdt));
+  if (dayStartCapital === undefined || !Number.isFinite(dayStartCapital) || dayStartCapital <= 0 || !netOk) {
+    return reject('invalid_input', 'La regla de pérdida diaria en % está activa y falta el capital al inicio del día o el neto de alguna operación del día.');
+  }
+  const net = results.reduce((sum, r) => sum + (r.netPnlUsdt ?? 0), 0);
+  if (net > -maxDailyLossPct * dayStartCapital + EPSILON) return null;
   return reject(
     'daily_losses',
-    `Hubo ${config.maxConsecutiveLossesPerDay} pérdidas seguidas hoy (día UTC): no hay más señales hasta el día siguiente.`,
+    `La pérdida neta de hoy (día UTC, ${net.toFixed(4)} USDT) llegó al límite del ${pct(maxDailyLossPct)} del capital al inicio del día (${dayStartCapital} USDT): no hay más señales hasta el día siguiente.`,
   );
+}
+
+function checkDailyLosses(state: RiskState, config: RiskConfig): RiskDecision | null {
+  if (longestLossStreakToday(state) >= config.maxConsecutiveLossesPerDay) {
+    return reject(
+      'daily_losses',
+      `Hubo ${config.maxConsecutiveLossesPerDay} pérdidas seguidas hoy (día UTC): no hay más señales hasta el día siguiente.`,
+    );
+  }
+  return config.maxDailyLossPct === undefined ? null : checkDailyLossPct(state, config.maxDailyLossPct);
 }
 
 function checkOpenBots(state: RiskState, config: RiskConfig): RiskDecision | null {

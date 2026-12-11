@@ -120,11 +120,13 @@ Los huecos de velas: si la ventana de una evaluación cruza un hueco de 1h, de 4
 
 ### Operación directa (sin bot)
 
-- **Entrada con orden límite (la única):** se evalúa en la misma vela en que se pone y en las siguientes. Se llena solo si el precio la atraviesa (`low < precio` en un largo, `high > precio` en un corto; tocarla no alcanza), al precio de la límite y con comisión maker. Si no se llena, queda pendiente y no abre nada hasta que vence en `validUntil` (ver "Vencimiento"). Si la vela abre ya más allá de la límite (compra límite por encima de la apertura, venta por debajo, o gap a través), se ejecuta en el acto: se llena a la apertura como taker, con deslizamiento y sin pasar de la límite. La cantidad es la fija del plan (`plan.quantity`, ver "Cantidad fija en la señal"). Si `risk/` rechaza, no se abre nada; que el take profit quede del lado correcto lo garantiza `planBreakout`, no `openDirect`.
+- **Entrada con orden límite (la del breakout):** se evalúa en la misma vela en que se pone y en las siguientes. Se llena solo si el precio la atraviesa (`low < precio` en un largo, `high > precio` en un corto; tocarla no alcanza), al precio de la límite y con comisión maker. Si no se llena, queda pendiente y no abre nada hasta que vence en `validUntil` (ver "Vencimiento"). Si la vela abre ya más allá de la límite (compra límite por encima de la apertura, venta por debajo, o gap a través), se ejecuta en el acto: se llena a la apertura como taker, con deslizamiento y sin pasar de la límite. La cantidad es la fija del plan (`plan.quantity`, ver "Cantidad fija en la señal"). Si `risk/` rechaza, no se abre nada; que el take profit quede del lado correcto lo garantiza `planBreakout`, no `openDirect`.
+- **Entrada a mercado (la tendencia de 1h, TB-43):** `entry: { type: 'market' }`. En la vela siguiente a la decisión se llena a la apertura, con deslizamiento en contra y comisión taker; nunca queda pendiente y `validUntil` no se usa. Si la vela abre en el stop o más allá, no se abre nada (`gap_through_stop`), como con la límite.
 - **Funding:** histórico real mientras la posición está abierta (con tasa positiva el largo paga y el corto cobra). La directa no cobra la fila de la hora del llenado: se compara la hora de la fila, redondeada a la hora, con la de la apertura de la posición, y si coinciden esa fila no se cobra (la posición abre dentro de esa hora, no estaba abierta en la liquidación). Las filas siguientes sí.
 - **Vela del llenado:** el stop de esa vela cuenta (pesimista) y el TP no se evalúa.
 - **Stop:** sale a mercado, con comisión taker y deslizamiento. Si la vela abre más allá del stop (gap), sale en la apertura con deslizamiento. Si stop y TP se tocan en la misma vela, gana el stop.
 - **Take profit:** es una orden límite real, así que lleva comisión maker y se llena solo si el precio lo atraviesa. Es distinto del DCA, que supone taker en el TP. Si la vela abre más allá del TP (gap a favor), se llena al precio del TP, sin mejora. Por las comisiones maker, una entrada límite que toca el stop da R ≈ −1,008 y no −1 exacto: entra con comisión maker, pero el stop sale taker y con deslizamiento, y esa diferencia supera lo que `risk/` descuenta en 1R.
+- **Take profit a mercado (`takeProfitOrder: 'market'`, tendencia de 1h):** dispara al tocar el objetivo (`high >= TP` en un largo, `low <= TP` en un corto) y sale al precio del TP con deslizamiento en contra y comisión taker. Si la vela abre más allá del TP, sale igual al precio del TP con deslizamiento, sin la mejora de la apertura. El stop gana si caben los dos en la vela, y en la vela del llenado el TP no se evalúa. El breakout usa `takeProfitOrder: 'limit'`, con las reglas de arriba.
 - **Liquidación:** igual que el DCA. Si la salida (stop, gap o cierre forzado) llega a la liquidación estimada por `risk/`, la pérdida bruta se corta en el margen y el motivo pasa a `liquidation`. El neto es bruto − comisiones + funding. El TP nunca es liquidación.
 - **Resultado y R:** bruto, comisiones, funding y neto en USDT, y en R (neto ÷ riesgo planeado). 1R es `plan.riskUsdt`, la pérdida al stop que calcula `risk/` con el precio de la límite (incluye comisiones). Cierre forzado al final de los datos: a mercado al cierre de la vela, con deslizamiento.
 - **Cantidad fija en la señal:** la cantidad sale de `calculatePositionSize` con el precio de la señal (la límite al cierre) y no se recalcula al llenarse. El riesgo real puede diferir un poco del 2% si la entrada se llena a otro precio.
@@ -191,6 +193,31 @@ Se guarda en `data/backtest/<AAAAMMDD-HHmmss>-<strategy>-<symbol>.json` (hora UT
 Cada corrida (`RunReport`) trae: `params`, `capitalMode`, `period`, `endReason`, `finalCapital`, `metrics` (`all`, `byStrategy`, `bySymbol`, `byStrategySymbol`), `signals`, `planStats` (histogramas de grillas y de órdenes DCA, y cuántos con el mínimo), `dcaDetail`, `gridDetail` y `breakoutDetail` (operaciones por motivo de salida; en el DCA, histograma de órdenes llenas y cuántas tocaron el stop con todas llenas; `lossOverPlanned`: operaciones que perdieron más que el 1R del plan), `stageDrawdownWouldPauseAt`, `entriesDropped`, `stages` (solo la escalera), `trades` y `equityDaily` (un punto por día). Cada operación guarda su resumen, no cada llenado del Grid.
 
 Huecos: `candleGaps` y `fundingGaps` dicen dónde faltan datos. En un hueco de funding no se cobra nada, que es lo optimista: si hay muchos, desconfiá del resultado.
+
+## Tendencia de 1h (TB-40, TB-43)
+
+Es otro motor y otro comando: el **motor intradía** (`src/backtest/intraday-engine.ts`, `runTrendBacktest`) recorre el reloj de 5m, decide al cierre de cada vela de 15m con la lectura de la última vela de 1h cerrada (el **régimen de 1h**), entra a mercado en la apertura de la primera vela de 5m posterior, simula las salidas con velas de 5m y lleva una sola operación a la vez con **capital compuesto** (sin escalera ni pausa). Las reglas están en `docs/strategies/tendencia-btc/` y en `docs/strategy.md`; el diseño, en `docs/design/TB-43-backtest-tendencia-btc.md`; la hipótesis, en `docs/validation/hypotheses/TB-40-tendencia-y-grid-btc.md`.
+
+```bash
+pnpm backtest --strategy trend --symbol BTCUSDT --trend-variant a --from 2021-01-01 --to <AAAA-MM-DD>
+pnpm backtest --strategy trend --symbol BTCUSDT --trend-variant b --from 2021-01-01 --to <AAAA-MM-DD>
+```
+
+- `--trend-variant a` usa el stop por ATR y `b` el stop por **swing confirmado**. Es obligatoria y cada una cuenta como una variante de `trend` en el protocolo de la sección 7 (A y B sobre el mismo período suman 2).
+- `--symbol` es un solo par en USDT (`all` da error). `--to` es inclusivo y se recorta a la última vela de 5m de la caché.
+- No admite `--mode`, `--capital` ni las opciones del DCA, el Grid y el breakout; y `--trend-variant` da error sin `--strategy trend`. `--strategy all` no incluye `trend`.
+- Con costos normales y con costos ×2, sobre las mismas señales.
+
+**Datos que necesita** (velas de 5m, 15m, 1h y 1d, funding y filtros; no hacen falta las de 4h). Para `--from 2021-01-01`:
+
+```bash
+pnpm candles:sync --symbol BTCUSDT --interval 15m --interval 1h --from 2020-11-01
+pnpm candles:sync --symbol BTCUSDT --interval 1d --from 2020-06-15
+pnpm candles:sync --symbol BTCUSDT --interval 5m --from 2021-01-01
+pnpm funding:sync --symbol BTCUSDT --from 2020-12-31
+```
+
+Si falta algo, el comando termina con el error y dice qué correr. **Salida:** el informe en la consola (qué mide, datos, variantes, resultado total, por año, costos ×2, descartes, informativo y veredicto) y el JSON `data/backtest/<AAAAMMDD-HHmmss>-trend-<a|b>-<par>.json`; la línea de la variante va a `variants.jsonl` con `strategies: ['trend']`. Un resultado "no concluyente" no habilita dinero real.
 
 ## 6. Limitaciones conocidas
 

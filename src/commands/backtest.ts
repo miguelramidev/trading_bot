@@ -7,19 +7,28 @@ import { join } from 'node:path';
 import {
   costsOf,
   countVariants,
+  buildTrendReport,
   loadBacktestData,
+  loadIntradayData,
   parseVariantLines,
   renderSingle,
   renderStudy,
+  renderTrendReport,
   runSingle,
   runStudy,
+  runTrendBacktest,
+  scaleCosts,
   singleJson,
   studyJson,
+  trendReportJson,
+  trendVariantRecordOf,
   variantLine,
   variantRecordOf,
   type JsonReport,
   type ReportMeta,
   type StudyConfigs,
+  type TrendReportInput,
+  type TrendRunSpec,
   type VariantCount,
   type VariantRecord,
 } from '../backtest/index.js';
@@ -28,13 +37,17 @@ import { defaultCandleCacheConfig } from '../config/candle-cache.js';
 import { defaultBreakoutConfig } from '../config/breakout.js';
 import { defaultDcaConfig } from '../config/dca.js';
 import { defaultGridConfig } from '../config/grid.js';
+import { defaultHourlyRegimeConfig } from '../config/hourly-regime.js';
+import { defaultTrendConfig } from '../config/trend.js';
+import { defaultTrendPullbackConfig } from '../config/trend-pullback.js';
 import { defaultMarketConfig } from '../config/market.js';
 import { defaultRegimeConfig } from '../config/regime.js';
 import { defaultRiskConfig } from '../config/risk.js';
 import { defaultValidationConfig } from '../config/validation.js';
 import { MissingCandlesError, openCandleCache } from '../market/candle-cache.js';
 import { MissingFiltersError, MissingFundingError } from '../market/funding-cache.js';
-import { BACKTEST_USAGE, BacktestArgsError, parseBacktestArgs, type BacktestRequest } from './backtest-args.js';
+import { BACKTEST_USAGE, BacktestArgsError, parseBacktestCommand, type BacktestRequest } from './backtest-args.js';
+import type { TrendBacktestRequest } from './backtest-trend-args.js';
 
 /** `AAAAMMDD-HHmmss` en UTC. */
 function stamp(ms: number): string {
@@ -93,6 +106,53 @@ function run(request: BacktestRequest, now: number, variants: VariantCount): { t
   }
 }
 
+/**
+ * Corre la tendencia de 1h (variante A o B) con costos normales y ×2 sobre la caché local; devuelve el informe y su JSON.
+ * `variants` ya incluye esta corrida.
+ */
+function runTrend(request: TrendBacktestRequest, command: string, now: number, variants: VariantCount): { text: string; json: Record<string, unknown> } {
+  const cache = openCandleCache(defaultCandleCacheConfig.dbPath);
+  try {
+    const trend = { ...defaultTrendPullbackConfig, stopMode: request.stop };
+    const hourly = defaultHourlyRegimeConfig;
+    const data = loadIntradayData(cache, { symbol: request.symbol, from: request.from, to: request.to }, { trend, hourly, dailyTrend: defaultTrendConfig });
+    const costs = { makerFeeRate: defaultGridConfig.makerFeeRate, takerFeeRate: trend.risk.takerFeeRate, slippageRate: trend.risk.slippageRate };
+    const { initialCapital } = trend;
+    const period = { from: request.from, to: data.to };
+    const spec = (runCosts: TrendRunSpec['costs']): TrendRunSpec => ({
+      period,
+      configs: { trend, hourly, risk: trend.risk, makerFeeRate: costs.makerFeeRate },
+      costs: runCosts,
+      initialCapital,
+    });
+    const input: TrendReportInput = {
+      base: runTrendBacktest(data, spec(costs)),
+      costsX2: runTrendBacktest(data, spec(scaleCosts(costs, defaultBacktestConfig.stressCostMultiplier))),
+      costs,
+      initialCapital,
+      period,
+      config: {
+        validation: defaultValidationConfig,
+        minTradesForSignificance: defaultBacktestConfig.minTradesForSignificance,
+        minTradesForApproval: defaultBacktestConfig.minTradesForApproval,
+        maxDrawdownForApproval: defaultBacktestConfig.maxDrawdownForApproval,
+        minProfitFactor: trend.minProfitFactor,
+        optimizationFraction: defaultBacktestConfig.optimizationFraction,
+      },
+      data,
+      stop: request.stop,
+      variants,
+      createdAt: now,
+      command,
+      configs: { trend, hourly, risk: trend.risk, dailyTrend: defaultTrendConfig },
+    };
+    const report = buildTrendReport(input);
+    return { text: renderTrendReport(input, report), json: trendReportJson(input, report) };
+  } finally {
+    cache.close();
+  }
+}
+
 /** Mensaje para los errores esperados (argumentos, datos que faltan, período corto); `undefined` si es una falla inesperada. */
 function expectedMessage(error: unknown): string | undefined {
   if (error instanceof BacktestArgsError) return error.message;
@@ -107,19 +167,36 @@ try {
     process.exit(0);
   }
   const now = Date.now();
-  const request = parseBacktestArgs(argv, defaultMarketConfig.symbols, now);
+  const command = parseBacktestCommand(argv, defaultMarketConfig.symbols, now);
   const variantsFile = join(defaultBacktestConfig.outputDir, VARIANTS_FILE);
-  const record = variantRecordOf(
-    { strategies: request.strategies, mode: request.mode, symbols: request.symbols, from: request.command.from, to: request.command.to, capital: request.capital },
-    configsOf(request),
-    now,
-  );
-  const variants = countVariants([...readVariants(variantsFile), record], { strategies: request.strategies, from: request.command.from, to: request.command.to });
-  const { text, json } = run(request, now, variants);
+  let record: VariantRecord;
+  let name: string;
+  let output: (variants: VariantCount) => { text: string; json: unknown };
+  let counted: Parameters<typeof countVariants>[1];
+  if (command.kind === 'trend') {
+    const { request } = command;
+    const { from, to } = request.command;
+    record = trendVariantRecordOf({ symbol: request.symbol, from, to, stop: request.stop }, now);
+    name = `trend-${request.command.trendVariant}-${request.symbol.toLowerCase()}`;
+    counted = { strategies: ['trend'], from, to };
+    output = (variants) => runTrend(request, `pnpm backtest ${argv.join(' ')}`, now, variants);
+  } else {
+    const { request } = command;
+    record = variantRecordOf(
+      { strategies: request.strategies, mode: request.mode, symbols: request.symbols, from: request.command.from, to: request.command.to, capital: request.capital },
+      configsOf(request),
+      now,
+    );
+    name = `${request.command.strategy}-${request.command.symbol.toLowerCase()}`;
+    counted = { strategies: request.strategies, from: request.command.from, to: request.command.to };
+    output = (variants) => run(request, now, variants);
+  }
+  const variants = countVariants([...readVariants(variantsFile), record], counted);
+  const { text, json } = output(variants);
   mkdirSync(defaultBacktestConfig.outputDir, { recursive: true });
   const lacksFinalNewline = existsSync(variantsFile) && readFileSync(variantsFile, 'utf8').length > 0 && !readFileSync(variantsFile, 'utf8').endsWith('\n');
   appendFileSync(variantsFile, `${lacksFinalNewline ? '\n' : ''}${variantLine(record)}\n`);
-  const file = join(defaultBacktestConfig.outputDir, `${stamp(now)}-${request.command.strategy}-${request.command.symbol.toLowerCase()}.json`);
+  const file = join(defaultBacktestConfig.outputDir, `${stamp(now)}-${name}.json`);
   writeFileSync(file, `${JSON.stringify(json)}\n`);
   console.log(text);
   console.log(`\nJSON: ${file}`);

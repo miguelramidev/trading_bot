@@ -145,6 +145,10 @@ Para que el resultado real se parezca al backtest: el TP tiene que ser una orden
 
 **Una sola operación a la vez:** la orden pendiente y la posición abierta ocupan el único lugar (sección 5). El mensaje de Telegram lo arma el notificador en otro ticket; el plan ya trae todos los campos. El backtest del breakout es TB-34.
 
+## Tendencia de 1h con retroceso (TB-40, TB-43)
+
+Estrategia propia del CEO para BTCUSDT, de operación directa (sin bot de Binance, el CEO pone las órdenes): el **régimen de 1h** (EMAs y ADX sobre velas de 1h cerradas) fija la dirección, la entrada se busca en 15m con el cruce del RSI a favor, y el stop va por ATR (variante A) o bajo el último **swing confirmado** (variante B). Función pura `planTrendPullback` (`src/strategies/trend-pullback/`); parámetros en `src/config/trend-pullback.ts` y `src/config/hourly-regime.ts`, con su riesgo propio (1% por operación, 5x, pérdidas seguidas y pérdida diaria de 3%). Por ahora solo se prueba en el backtest (`pnpm backtest --strategy trend`, ver `docs/backtest.md`); el bot en vivo no la emite. Las reglas completas están en `docs/strategies/tendencia-btc/` (`estrategia.md`) y la hipótesis en `docs/validation/hypotheses/TB-40-tendencia-y-grid-btc.md`.
+
 ## 4. La señal
 
 Cada señal que sale por Telegram lleva:

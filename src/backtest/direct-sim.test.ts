@@ -30,13 +30,18 @@ function candle(hour: number, open: number, high: number, low: number, close: nu
 }
 
 const limit = (price: number) => ({ type: 'limit', price }) as const;
-const LONG: DirectSignal = { symbol: 'SOLUSDT', side: 'long', entry: limit(100), stopPrice: 98, takeProfitPrice: 104 };
-const SHORT: DirectSignal = { symbol: 'SOLUSDT', side: 'short', entry: limit(100), stopPrice: 102, takeProfitPrice: 96 };
+const LONG: DirectSignal = { symbol: 'SOLUSDT', side: 'long', entry: limit(100), stopPrice: 98, takeProfitPrice: 104, takeProfitOrder: 'limit' };
+const SHORT: DirectSignal = { symbol: 'SOLUSDT', side: 'short', entry: limit(100), stopPrice: 102, takeProfitPrice: 96, takeProfitOrder: 'limit' };
 
 /** La orden ya dimensionada, con la cantidad que calcula `risk/` al precio de la límite (lo que hace `planBreakout`). */
-function orderOf(signal: DirectSignal, over: { capital?: number; filters?: SymbolFilters; validUntil?: number } = {}): DirectOrder {
-  const { capital = CAPITAL, filters = FILTERS, validUntil = FAR } = over;
-  const size = calculatePositionSize({ capital, entry: signal.entry.price, stop: signal.stopPrice, side: signal.side, filters, config: defaultRiskConfig });
+function orderOf(
+  signal: DirectSignal,
+  over: { capital?: number; filters?: SymbolFilters; validUntil?: number; marketRef?: number } = {},
+): DirectOrder {
+  const { capital = CAPITAL, filters = FILTERS, validUntil = FAR, marketRef = 100 } = over;
+  // Con entrada a mercado el motor dimensiona con el precio de referencia (el cierre de la vela de la decisión).
+  const entry = signal.entry.type === 'limit' ? signal.entry.price : marketRef;
+  const size = calculatePositionSize({ capital, entry, stop: signal.stopPrice, side: signal.side, filters, config: defaultRiskConfig });
   if (!size.ok) throw new Error(`risk/ rechazó la señal del test: ${size.code}`);
   return { signal, filters, quantity: size.quantity, riskUsdt: size.riskUsdt, marginUsdt: size.margin, liquidationPrice: size.liquidationPrice, validUntil };
 }
@@ -348,7 +353,7 @@ describe('límite que nunca se llena', () => {
 
 describe('filtros distintos por par', () => {
   const ETH: SymbolFilters = { symbol: 'ETHUSDT', tickSize: 0.1, tickDecimals: 1, stepSize: 0.01, stepDecimals: 2, minQty: 0.01, minNotional: 20 };
-  const ethSignal: DirectSignal = { symbol: 'ETHUSDT', side: 'long', entry: limit(2000), stopPrice: 1980, takeProfitPrice: 2040 };
+  const ethSignal: DirectSignal = { symbol: 'ETHUSDT', side: 'long', entry: limit(2000), stopPrice: 1980, takeProfitPrice: 2040, takeProfitOrder: 'limit' };
   const c = candle(0, 2000, 2010, 1990, 2000);
 
   it('usa la cantidad de la orden, redondeada al stepSize de cada par (0.04 en ETH, 0.476 en SOL con el mismo riesgo)', () => {
@@ -614,5 +619,166 @@ describe('R de una entrada maker y un stop taker con deslizamiento, a mano', () 
     expect(closed.rMultiple).toBeCloseTo(closed.netPnlUsdt / position.riskUsdt, 10);
     expect(closed.rMultiple).toBeLessThan(-1);
     expect(closed.rMultiple).toBeGreaterThan(-1.1);
+  });
+});
+
+// --- TB-43, parte 2: entrada a mercado y TP a mercado (agregado por el tester) ---
+
+describe('entrada a mercado', () => {
+  const MKT_LONG: DirectSignal = { ...LONG, entry: { type: 'market' } };
+  const MKT_SHORT: DirectSignal = { ...SHORT, entry: { type: 'market' } };
+
+  it('largo: llena en la apertura con deslizamiento en contra y comisión taker, con la cantidad de la orden', () => {
+    const order = orderOf(MKT_LONG);
+    const result = openDirect(order, candle(2, 100, 100.5, 99.5, 100), SLIP);
+    if (result.status !== 'open') throw new Error('se esperaba el llenado');
+    expect(result.position.entryPrice).toBeCloseTo(100.1, 8);
+    expect(result.position.quantity).toBe(order.quantity);
+    expect(result.position.feesUsdt).toBeCloseTo(100.1 * order.quantity * 0.0005, 10);
+    expect(result.position.openedAt).toBe(2 * HOUR);
+    expect(result.position.takeProfitOrder).toBe('limit');
+  });
+
+  it('corto: llena en la apertura con deslizamiento en contra (más bajo) y taker', () => {
+    const order = orderOf(MKT_SHORT);
+    const result = openDirect(order, candle(0, 100, 100.5, 99.5, 100), SLIP);
+    if (result.status !== 'open') throw new Error('se esperaba el llenado');
+    expect(result.position.entryPrice).toBeCloseTo(99.9, 8);
+    expect(result.position.feesUsdt).toBeCloseTo(99.9 * order.quantity * 0.0005, 10);
+  });
+
+  it('sin deslizamiento llena exactamente en la apertura, aunque el precio no toque ninguna límite', () => {
+    const result = openDirect(orderOf(MKT_LONG), candle(0, 101, 101.2, 100.9, 101), NO_SLIP);
+    if (result.status !== 'open') throw new Error('se esperaba el llenado');
+    expect(result.position.entryPrice).toBe(101);
+  });
+
+  it('largo: abrir en el stop o más allá cancela (gap_through_stop); un centavo por encima llena', () => {
+    const order = orderOf(MKT_LONG);
+    expect(openDirect(order, candle(0, 98, 99, 97, 98), SLIP)).toEqual({ status: 'cancelled', code: 'gap_through_stop' });
+    expect(openDirect(order, candle(0, 97, 99, 96, 98), SLIP)).toEqual({ status: 'cancelled', code: 'gap_through_stop' });
+    expect(openDirect(order, candle(0, 98.01, 99, 97, 98.5), SLIP).status).toBe('open');
+  });
+
+  it('corto: abrir en el stop o más allá cancela; un centavo por debajo llena', () => {
+    const order = orderOf(MKT_SHORT);
+    expect(openDirect(order, candle(0, 102, 103, 101, 102), SLIP)).toEqual({ status: 'cancelled', code: 'gap_through_stop' });
+    expect(openDirect(order, candle(0, 103, 104, 102, 103), SLIP)).toEqual({ status: 'cancelled', code: 'gap_through_stop' });
+    expect(openDirect(order, candle(0, 101.99, 103, 101, 102), SLIP).status).toBe('open');
+  });
+
+  it('nunca devuelve pending, sea cual sea la vela, y no muta la orden', () => {
+    const order = orderOf(MKT_LONG, { validUntil: 0 });
+    const snapshot = structuredClone(order);
+    const candles = [
+      candle(0, 100, 101, 99, 100),
+      candle(0, 100, 100, 100, 100),
+      candle(0, 110, 111, 109, 110),
+      candle(0, 98, 99, 97, 98),
+      candle(0, 50, 60, 40, 55),
+    ];
+    for (const c of candles) expect(openDirect(order, c, SLIP).status).not.toBe('pending');
+    expect(order).toEqual(snapshot);
+  });
+
+  it('el stop de la misma vela de la entrada sí se evalúa (stepDirect)', () => {
+    const c = candle(0, 100, 100.5, 97.5, 98);
+    const result = openDirect(orderOf(MKT_LONG), c, SLIP);
+    if (result.status !== 'open') throw new Error('se esperaba el llenado');
+    expect(closedOf(stepDirect(result.position, c, SLIP)).exitReason).toBe('stop');
+  });
+});
+
+describe('stepDirectPending con entrada a mercado', () => {
+  it('lanza error: una orden de mercado no queda pendiente', () => {
+    const order = { ...orderOf({ ...LONG, entry: { type: 'market' } }), placedAt: 0 };
+    expect(() => stepDirectPending(order, candle(1, 100, 101, 99, 100), SLIP)).toThrow('una entrada a mercado no queda pendiente');
+  });
+});
+
+describe('take profit a mercado (taker)', () => {
+  const TP_LONG: DirectSignal = { ...LONG, takeProfitOrder: 'market' };
+  const TP_SHORT: DirectSignal = { ...SHORT, takeProfitOrder: 'market' };
+
+  it('la posición conserva takeProfitOrder de la señal', () => {
+    expect(openAt(TP_LONG).takeProfitOrder).toBe('market');
+    expect(openAt(LONG).takeProfitOrder).toBe('limit');
+  });
+
+  it('largo: high == TP dispara (con límite no); sale al TP con deslizamiento y comisión taker', () => {
+    const position = openAt(TP_LONG, SLIP);
+    const closed = closedOf(stepDirect(position, candle(1, 101, 104, 100.5, 103), SLIP));
+    expect(closed.exitReason).toBe('take_profit');
+    expect(closed.exitPrice).toBeCloseTo(104 * 0.999, 8);
+    expect(closed.closedAt).toBe(2 * HOUR);
+    expect(closed.feesUsdt).toBeCloseTo(position.feesUsdt + 103.896 * position.quantity * 0.0005, 10);
+    expect(closed.grossPnlUsdt).toBeCloseTo((103.896 - 100) * position.quantity, 8);
+    // el mismo candle con TP límite no cierra
+    expect('position' in stepDirect(openAt(LONG, SLIP), candle(1, 101, 104, 100.5, 103), SLIP)).toBe(true);
+  });
+
+  it('largo: un centavo por debajo del TP no dispara', () => {
+    const result = stepDirect(openAt(TP_LONG), candle(1, 101, 103.99, 100.5, 103), NO_SLIP);
+    expect('position' in result).toBe(true);
+  });
+
+  it('corto: low == TP dispara; sale al TP con deslizamiento en contra (más alto) y taker', () => {
+    const position = openAt(TP_SHORT, SLIP);
+    const closed = closedOf(stepDirect(position, candle(1, 99, 99.5, 96, 97), SLIP));
+    expect(closed.exitReason).toBe('take_profit');
+    expect(closed.exitPrice).toBeCloseTo(96 * 1.001, 8);
+    expect(closed.feesUsdt).toBeCloseTo(position.feesUsdt + 96.096 * position.quantity * 0.0005, 10);
+    expect(closed.grossPnlUsdt).toBeCloseTo((position.entryPrice - 96.096) * position.quantity, 8);
+    expect('position' in stepDirect(position, candle(1, 99, 99.5, 96.01, 97), SLIP)).toBe(true);
+  });
+
+  it('si la vela abre más allá del TP no hay mejora: sale al precio del TP con deslizamiento, no a la apertura', () => {
+    const long = closedOf(stepDirect(openAt(TP_LONG, SLIP), candle(1, 110, 111, 109, 110), SLIP));
+    expect(long.exitPrice).toBeCloseTo(104 * 0.999, 8);
+    const short = closedOf(stepDirect(openAt(TP_SHORT, SLIP), candle(1, 90, 91, 89, 90), SLIP));
+    expect(short.exitPrice).toBeCloseTo(96 * 1.001, 8);
+    expect(long.exitReason).toBe('take_profit');
+    expect(short.exitReason).toBe('take_profit');
+  });
+
+  it('con stop y TP en la misma vela gana el stop, en largo y en corto', () => {
+    expect(closedOf(stepDirect(openAt(TP_LONG), candle(1, 100, 106, 97, 103), NO_SLIP)).exitReason).toBe('stop');
+    expect(closedOf(stepDirect(openAt(TP_SHORT), candle(1, 100, 103, 95, 99), NO_SLIP)).exitReason).toBe('stop');
+  });
+
+  it('en la vela del llenado el TP no se evalúa pero el stop sí', () => {
+    const position = openAt(TP_LONG);
+    expect('position' in stepDirect(position, candle(0, 100, 106, 99, 105), NO_SLIP)).toBe(true);
+    expect(closedOf(stepDirect(position, candle(0, 100, 106, 97, 105), NO_SLIP)).exitReason).toBe('stop');
+  });
+
+  it('con entrada a mercado, el TP tampoco se evalúa en la vela de la entrada', () => {
+    const c = candle(0, 100, 106, 99, 105);
+    const result = openDirect(orderOf({ ...TP_LONG, entry: { type: 'market' } }), c, NO_SLIP);
+    if (result.status !== 'open') throw new Error('se esperaba el llenado');
+    expect('position' in stepDirect(result.position, c, NO_SLIP)).toBe(true);
+  });
+
+  it('el TP a mercado nunca es liquidación, ni con un gap enorme', () => {
+    const tight: DirectSignal = { ...TP_LONG, stopPrice: 99, takeProfitPrice: 101 };
+    const opened = openDirect(orderOf(tight), candle(0, 100, 100.5, 99.5, 100), NO_SLIP);
+    if (opened.status !== 'open') throw new Error('se esperaba abrir');
+    const closed = closedOf(stepDirect(opened.position, candle(1, 500, 600, 400, 500), NO_SLIP));
+    expect(closed.exitReason).toBe('take_profit');
+    expect(closed.grossPnlUsdt).toBeGreaterThan(0);
+  });
+
+  it('con takeProfitOrder limit todo sigue igual: maker, al precio del TP, sin deslizamiento', () => {
+    const position = openAt(LONG, SLIP);
+    const closed = closedOf(stepDirect(position, candle(1, 110, 111, 109, 110), SLIP));
+    expect(closed.exitPrice).toBe(104);
+    expect(closed.feesUsdt).toBeCloseTo(position.feesUsdt + 104 * position.quantity * 0.0002, 10);
+  });
+
+  it('no muta la posición', () => {
+    const position = openAt(TP_LONG);
+    const snapshot = structuredClone(position);
+    stepDirect(position, candle(1, 101, 105, 100.5, 104), SLIP);
+    expect(position).toEqual(snapshot);
   });
 });

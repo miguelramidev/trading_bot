@@ -1,25 +1,24 @@
-// Cadena compartida del backtest y del bot en vivo: régimen -> plan (Grid, DCA o breakout) -> resumen -> reglas de riesgo (TB-16, TB-33).
+// Cadena compartida del backtest y del bot en vivo: régimen -> plan (Grid, DCA, breakout o tendencia de 1h) -> resumen -> reglas de riesgo (TB-16, TB-33).
 // Función pura (regla 7): velas cerradas, configuración, funding y estado de riesgo entran como datos; el resultado
 // sale como dato. Sin red, base, reloj del sistema ni logs: registrar y persistir (por ejemplo la pausa) le toca a quien llama.
 import type { BreakoutConfig } from '../config/breakout.js';
 import type { DcaConfig } from '../config/dca.js';
 import type { GridConfig } from '../config/grid.js';
 import type { RiskConfig } from '../config/risk.js';
+import type { TrendPullbackConfig } from '../config/trend-pullback.js';
 import type { Candle, SymbolFilters } from '../exchange/types.js';
 import type { RegimeReading } from '../regime/detector.js';
-import { evaluateSignal, summarizeBreakoutPlan, summarizeDcaPlan, summarizeGridPlan } from '../risk/index.js';
+import type { HourlyTrendReading } from '../regime/hourly.js';
+import { evaluateSignal, summarizeBreakoutPlan, summarizeDcaPlan, summarizeGridPlan, summarizeTrendPlan } from '../risk/index.js';
 import type { RiskSignalSummary, RiskState, RuleRejectionCode, SummaryContext } from '../risk/rules.js';
 import { planBreakout, type BreakoutPlan, type BreakoutRejectionCode } from '../strategies/breakout/index.js';
 import { buildDcaPlan } from '../strategies/dca/plan.js';
 import type { DailyTrendReading, DcaPlan, DcaRejectionCode } from '../strategies/dca/types.js';
+import { planTrendPullback, type TrendPlan, type TrendRejectionCode } from '../strategies/trend-pullback/index.js';
 import { planGridNeutral, type GridPlan, type GridRejectionCode } from '../strategies/grid-neutral/plan.js';
 
 /** Campos comunes de la entrada de `advise`. */
 interface AdviseBase {
-  /** Velas de 4h cerradas; la última termina en o antes de T. */
-  candles4h: readonly Candle[];
-  /** Tendencia diaria al instante T (solo días cerrados); la leen el DCA y el breakout. El Grid no la usa. */
-  dailyTrend: DailyTrendReading;
   /** Última tasa de funding conocida en T (fracción por cobro). */
   fundingRate: number;
   filters: SymbolFilters;
@@ -33,8 +32,16 @@ interface AdviseBase {
   riskState: RiskState;
 }
 
+/** Velas de 4h y tendencia diaria: las usan el Grid, el DCA y el breakout; la tendencia de 1h no. */
+interface AdviseDaily extends AdviseBase {
+  /** Velas de 4h cerradas; la última termina en o antes de T. */
+  candles4h: readonly Candle[];
+  /** Tendencia diaria al instante T (solo días cerrados); la leen el DCA y el breakout. El Grid no la usa. */
+  dailyTrend: DailyTrendReading;
+}
+
 /** Entrada de `advise` para el Grid y el DCA. */
-export interface BotAdviseInput extends AdviseBase {
+export interface BotAdviseInput extends AdviseDaily {
   strategy: 'grid' | 'dca';
   /** Velas de 1h cerradas, hasta T (la ventana de `market.historyCandles`, como en vivo). */
   candles1h: readonly Candle[];
@@ -47,21 +54,34 @@ export interface BotAdviseInput extends AdviseBase {
  * Entrada de `advise` para el breakout de tendencia (TB-33). Las velas de la señal son `candles4h` o `candles1d` según
  * `configs.breakout.timeframe`. `configs.grid` aporta solo la comisión maker (`makerFeeRate`, la misma fuente que usa el backtest).
  */
-export interface BreakoutAdviseInput extends AdviseBase {
+export interface BreakoutAdviseInput extends AdviseDaily {
   strategy: 'breakout';
   /** Velas de 1d cerradas hasta T (la variante diaria del breakout). */
   candles1d: readonly Candle[];
   configs: { grid: GridConfig; breakout: BreakoutConfig; risk: RiskConfig };
 }
 
+/**
+ * Entrada de `advise` para la tendencia de 1h con retroceso del RSI (TB-43). `riskState.now` = T, el cierre exacto de la última
+ * vela de 15m. `configs.risk` es el riesgo propio de la estrategia (`trendRiskConfig`), ya aplicado.
+ */
+export interface TrendAdviseInput extends AdviseBase {
+  strategy: 'trend';
+  /** Velas de 15m cerradas hasta T; la última cierra exactamente en T. */
+  candles15m: readonly Candle[];
+  /** Lectura de la última vela de 1h cerrada en T. */
+  hourly: HourlyTrendReading;
+  configs: { trend: TrendPullbackConfig; risk: RiskConfig };
+}
+
 /** Entrada de `advise`. */
-export type AdviseInput = BotAdviseInput | BreakoutAdviseInput;
+export type AdviseInput = BotAdviseInput | BreakoutAdviseInput | TrendAdviseInput;
 
 /** Motivos de "no hay setup": no cuentan como señal. */
-export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'daily_trend_against' | 'daily_trend_none' | 'daily_trend_no_data' | 'no_pullback' | 'insufficient_candles' | 'grid_paused' | 'breakout_archived' | 'no_daily_trend' | 'no_breakout';
+export type NoSetupCode = 'not_lateral' | 'regime_not_trending' | 'daily_trend_against' | 'daily_trend_none' | 'daily_trend_no_data' | 'no_pullback' | 'insufficient_candles' | 'grid_paused' | 'breakout_archived' | 'no_daily_trend' | 'no_breakout' | 'trend_not_aligned' | 'no_rsi_cross';
 
 /** Código de rechazo de la estrategia con el prefijo de las métricas (`grid:min_notional_per_grid`). */
-export type StrategyRejectionCode = `grid:${GridRejectionCode}` | `dca:${DcaRejectionCode}` | `breakout:${BreakoutRejectionCode}`;
+export type StrategyRejectionCode = `grid:${GridRejectionCode}` | `dca:${DcaRejectionCode}` | `breakout:${BreakoutRejectionCode}` | `trend:${TrendRejectionCode}`;
 
 /** Motivo cuando el Grid está pausado por configuración (`configs.grid.enabled === false`, TB-28): no es una señal, `none`. */
 export const GRID_PAUSED_REASON = 'El Futures Grid neutral está en pausa por configuración (TB-28): no se arman planes de Grid.';
@@ -76,10 +96,14 @@ export type RiskRejectionCode = `risk:${RuleRejectionCode}`;
 export type SignalPlan =
   | ({ kind: 'grid' } & GridPlan)
   | ({ kind: 'dca' } & DcaPlan)
-  | ({ kind: 'breakout' } & BreakoutPlan);
+  | ({ kind: 'breakout' } & BreakoutPlan)
+  | ({ kind: 'trend' } & TrendPlan);
 
 /** Plan de las estrategias con bot de Binance (Grid y DCA). */
-export type BotSignalPlan = Exclude<SignalPlan, { kind: 'breakout' }>;
+export type BotSignalPlan = Extract<SignalPlan, { kind: 'grid' | 'dca' }>;
+
+/** Plan de la tendencia de 1h, con su `kind`. */
+export type TrendSignalPlan = Extract<SignalPlan, { kind: 'trend' }>;
 
 /** Plan del breakout de tendencia, con su `kind`. */
 export type BreakoutSignalPlan = Extract<SignalPlan, { kind: 'breakout' }>;
@@ -171,6 +195,23 @@ function planBreakoutAdvice(input: BreakoutAdviseInput): PlanOutcome<BreakoutSig
   return { kind: 'plan', plan: { kind: 'breakout', ...result.plan }, summary };
 }
 
+function planTrendAdvice(input: TrendAdviseInput): PlanOutcome<TrendSignalPlan> {
+  const { configs, fundingRate } = input;
+  const decidedAt = new Date(input.riskState.now).getTime();
+  if (!Number.isFinite(decidedAt)) {
+    return { kind: 'risk_rejected', code: 'risk:invalid_input', reason: 'La hora de la decisión (riskState.now) no es válida.' };
+  }
+  const result = planTrendPullback(
+    { candles15m: input.candles15m, hourly: input.hourly, decidedAt, capital: input.capital, filters: input.filters },
+    configs.trend,
+    configs.risk,
+  );
+  if (result.status === 'no_setup') return { kind: 'none', code: result.code };
+  if (result.status === 'rejected') return { kind: 'strategy_rejected', code: `trend:${result.code}`, reason: result.reason };
+  const summary = summarizeTrendPlan(result.plan, { capital: input.capital, fundingRate }, configs.risk);
+  return { kind: 'plan', plan: { kind: 'trend', ...result.plan }, summary };
+}
+
 /** Pasa el plan por `evaluateSignal`: si no cumple las reglas de `risk/`, el rechazo lleva el prefijo `risk:`. */
 function applyRisk<P extends SignalPlan>(outcome: PlanOutcome<P>, input: AdviseInput): Advice<P> {
   if (outcome.kind !== 'plan') return outcome;
@@ -187,8 +228,10 @@ function applyRisk<P extends SignalPlan>(outcome: PlanOutcome<P>, input: AdviseI
  */
 export function advise(input: BotAdviseInput): Advice;
 export function advise(input: BreakoutAdviseInput): Advice<BreakoutSignalPlan>;
+export function advise(input: TrendAdviseInput): Advice<TrendSignalPlan>;
 export function advise(input: AdviseInput): Advice<SignalPlan>;
 export function advise(input: AdviseInput): Advice<SignalPlan> {
+  if (input.strategy === 'trend') return applyRisk(planTrendAdvice(input), input);
   if (input.strategy === 'breakout') return applyRisk(planBreakoutAdvice(input), input);
   return applyRisk(input.strategy === 'grid' ? planGrid(input) : planDca(input), input);
 }

@@ -56,6 +56,16 @@ export function longestLosingStreak(trades: readonly ClosedTrade[]): number {
   return longest;
 }
 
+/**
+ * Profit factor medido en R: suma de los R ganadores / suma de los R perdedores (en valor absoluto), `null` sin pérdidas. Ignora las
+ * operaciones sin riesgo positivo, igual que `resultsInR`.
+ */
+export function profitFactorR(trades: readonly ClosedTrade[]): number | null {
+  const results = trades.filter((t) => t.riskUsdt > 0).map((t) => t.netPnlUsdt / t.riskUsdt);
+  const grossLoss = Math.abs(sum(results.filter((r) => r < 0)));
+  return grossLoss > 0 ? sum(results.filter((r) => r > 0)) / grossLoss : null;
+}
+
 /** Patrimonio a lo largo del tiempo medido solo con operaciones cerradas: `startCapital` más el neto acumulado. */
 function realizedCurve(trades: readonly ClosedTrade[], startCapital: number): number[] {
   const curve: number[] = [];

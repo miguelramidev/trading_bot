@@ -18,6 +18,41 @@ export { assembleSymbolData, historyRange, FUNDING_LOOKBACK_MS } from './assembl
 export type { BacktestData, HistoryRange, RawSymbolData, SymbolData } from './assemble.js';
 export { loadBacktestData } from './data.js';
 export type { DataRequest } from './data.js';
+export { assembleIntradayData, loadIntradayData } from './intraday-data.js';
+export type { IntradayData, IntradayHistoryConfigs, IntradayInterval, IntradayRequest, RawIntradayData } from './intraday-data.js';
+export { runTrendBacktest } from './intraday-engine.js';
+export type { GapSkips, TrendRunResult, TrendRunSpec, TrendTrade } from './intraday-engine.js';
+export { atrPercentSeries, atrPercentile, atrVariantPrices, buildTrendContext, dailyRelation, localTimeOf } from './trend-context.js';
+export type { DailyTrendRelation, LocalTime, TrendContext, TrendContextInput } from './trend-context.js';
+export {
+  TREND_FILL_RULES,
+  TREND_HYPOTHESIS_PATH,
+  TREND_REPORT_SCHEMA_VERSION,
+  TREND_VERDICT_REMINDER,
+  TREND_WHAT_IT_MEASURES,
+  buildTrendReport,
+  groupDiscards,
+  makerRepricing,
+  renderTrendReport,
+  shortStatsOf,
+  trendReportJson,
+  trendRunReport,
+  trendVerdict,
+} from './trend-report.js';
+export type {
+  DiscardCounts,
+  DiscardGroup,
+  ShortStats,
+  TrendInformative,
+  TrendReport,
+  TrendReportConfig,
+  TrendReportInput,
+  TrendRunReport,
+  TrendStats,
+  TrendVerdict,
+  TrendVerdictResult,
+  VerdictCondition,
+} from './trend-report.js';
 export { runBacktest } from './engine.js';
 export type {
   BacktestTrade,
@@ -38,8 +73,8 @@ export { choosePlateau, costsOf, runSingle, runStudy, splitPeriod } from './stud
 export type { Approval, BreakoutDetail, BreakoutFullPeriod, BreakoutOptimization, FullPeriodMetrics, DcaDetail, GridDetail, OptimizationRow, Period, PlateauChoice, RunSummary, SingleRun, StudyConfigs, StudyRequest, StudyResult, StudyStrategy } from './study.js';
 export { FILL_RULES, NOT_CONCLUSIVE, REPORT_SCHEMA_VERSION, WHAT_IT_MEASURES, renderSingle, renderStudy, runReportJson, singleJson, studyJson } from './report.js';
 export type { JsonReport, Protocol, ReportMeta } from './report.js';
-export { countVariants, parseVariantLines, variantLine, variantRecordOf } from './variants.js';
-export type { VariantCount, VariantQuery, VariantRecord, VariantRun } from './variants.js';
+export { countVariants, parseVariantLines, variantLine, variantRecordOf, trendVariantRecordOf } from './variants.js';
+export type { VariantCount, TrendVariantRun, VariantQuery, VariantRecord, VariantRun } from './variants.js';
 export { buildRegimeTimeline, segmentStarts } from './regime-timeline.js';
 export type {
   ClosedPosition,

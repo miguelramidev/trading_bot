@@ -123,13 +123,20 @@ export type Position = DcaPosition | GridPosition | DirectPosition;
 /** Resultado de simular una vela: la posición sigue abierta o se cerró. */
 export type StepResult<P extends Position> = { position: P } | { closed: ClosedPosition };
 
-/** Señal de una operación directa (sin bot de Binance): lado, orden límite de entrada, stop y take profit. Precios ya redondeados al `tickSize`. */
+/** Cómo se sale en el take profit: `limit` es una orden maker que solo se llena si el precio la atraviesa; `market` es taker y sale al tocarlo. */
+export type TakeProfitOrder = 'limit' | 'market';
+
+/**
+ * Señal de una operación directa (sin bot de Binance): lado, entrada (límite a un precio, o a mercado en la apertura de la vela siguiente),
+ * stop y take profit. Precios ya redondeados al `tickSize`.
+ */
 export interface DirectSignal {
   symbol: string;
   side: Side;
-  entry: { type: 'limit'; price: number };
+  entry: { type: 'limit'; price: number } | { type: 'market' };
   stopPrice: number;
   takeProfitPrice: number;
+  takeProfitOrder: TakeProfitOrder;
 }
 
 /**
@@ -146,6 +153,7 @@ export interface DirectPosition {
   entryPrice: number;
   stopPrice: number;
   takeProfitPrice: number;
+  takeProfitOrder: TakeProfitOrder;
   /** Cantidad llena (positiva, la dirección la da `side`). */
   quantity: number;
   feesUsdt: number;
