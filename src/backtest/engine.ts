@@ -51,7 +51,10 @@ const H4 = INTERVAL_MS['4h'];
 const MS_PER_DAY = INTERVAL_MS['1d'];
 
 /** Estrategias con bot de Binance: las que evalúa `evaluate` con el régimen de 4h. */
-type BotStrategy = Exclude<MetricsStrategy, 'breakout'>;
+type BotStrategy = Extract<MetricsStrategy, 'grid' | 'dca'>;
+
+/** Planes que arma el motor de 1h (sin la tendencia de 1h). */
+type EnginePlan = Exclude<SignalPlan, { kind: 'trend' }>;
 
 /** Cierre de una posición simulada: con bot (DCA, Grid) o directa (breakout). */
 type AnyClosedPosition = ClosedPosition | DirectClosedPosition;
@@ -87,7 +90,7 @@ export interface LiveOptions {
 }
 
 /** Lo que `advise` devolvió y se guarda en vivo: todo menos `none` (sin setup), más el hueco de velas saltado. */
-export type RecordedAdvice = Exclude<Advice<SignalPlan>, { kind: 'none' }> | { kind: 'skipped_gap' };
+export type RecordedAdvice = Exclude<Advice<EnginePlan>, { kind: 'none' }> | { kind: 'skipped_gap' };
 
 /** Una evaluación con setup en el cierre `t`, con el contexto de mercado en que se decidió. */
 export interface LiveAdvice {
@@ -129,7 +132,7 @@ export interface LiveClose {
 /** Señal aprobada en `decidedAt` cuya entrada se ejecuta en la apertura siguiente. */
 export interface LiveEntry {
   symbol: string;
-  plan: SignalPlan;
+  plan: EnginePlan;
   capital: number;
   decidedAt: number;
 }
@@ -383,7 +386,7 @@ function skipGap(ctx: Ctx, cursor: Cursor, strategy: MetricsStrategy, T: number)
 }
 
 /** Registra el resultado de `advise` y, si es una señal aprobada, deja la entrada programada para la apertura siguiente. */
-function handleAdvice(ctx: Ctx, cursor: Cursor, advice: Advice<SignalPlan>, strategy: MetricsStrategy, T: number): void {
+function handleAdvice(ctx: Ctx, cursor: Cursor, advice: Advice<EnginePlan>, strategy: MetricsStrategy, T: number): void {
   const { state } = ctx;
   const symbol = cursor.data.symbol;
   if (advice.kind === 'none') {
@@ -428,7 +431,7 @@ function openEntry(ctx: Ctx, plan: GridPlan | DcaPlan, candle: Candle, filters: 
 /** La orden de entrada del breakout con la cantidad que ya calculó `risk/` al armar la señal (no se recalcula con el precio de llenado). */
 function directOrderOf(plan: BreakoutSignalPlan, symbol: string, filters: SymbolData['filters']): DirectOrder {
   return {
-    signal: { symbol, side: plan.side, entry: { type: 'limit', price: plan.entry.price }, stopPrice: plan.stopPrice, takeProfitPrice: plan.takeProfitPrice },
+    signal: { symbol, side: plan.side, entry: { type: 'limit', price: plan.entry.price }, stopPrice: plan.stopPrice, takeProfitPrice: plan.takeProfitPrice, takeProfitOrder: 'limit' },
     filters,
     quantity: plan.quantity,
     riskUsdt: plan.riskUsdt,
@@ -732,6 +735,7 @@ function runDecisions(ctx: Ctx, T: number): void {
     for (const strategy of ctx.spec.strategies) {
       const occupied = ctx.state.open.has(symbol) || ctx.state.pending.has(symbol) || ctx.state.entries.some((e) => e.symbol === symbol);
       if (ctx.state.account.status !== 'active' || occupied) break;
+      if (strategy === 'trend') continue; // la tendencia de 1h (TB-43) la corre su propio motor intradía
       if (strategy === 'breakout') evaluateBreakout(ctx, cursor, T);
       else evaluate(ctx, cursor, strategy, T);
     }

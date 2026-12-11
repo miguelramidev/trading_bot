@@ -51,6 +51,13 @@ export const riskConfigSchema = z.strictObject({
   /** Pérdidas seguidas en el día UTC a partir de las cuales no salen más señales hasta el día UTC siguiente. */
   maxConsecutiveLossesPerDay: z.number().int().min(1).default(2),
   /**
+   * Pérdida neta del día UTC (fracción del capital a las 00:00 UTC, 0.03 = 3%) a partir de la cual no salen más
+   * señales hasta el día siguiente. Opcional y sin valor por defecto: sin el campo la regla está apagada, y así
+   * `defaultRiskConfig` (y el hash de configuración del papel) no cambian. La usa el backtest de la tendencia de 1h (TB-43).
+   * Tope duro: 0.05.
+   */
+  maxDailyLossPct: z.number().positive().max(0.05).optional(),
+  /**
    * Caída del capital respecto del inicio de la etapa (0.3 = 30%) que pausa todo. La pausa no se levanta sola:
    * al dispararse, `evaluateSignal` devuelve `pause: true` y quien la llama (tracking/) persiste `paused = true`;
    * solo el CEO lo vuelve a `false`. Tope duro: 0.3 (se puede bajar, no subir).

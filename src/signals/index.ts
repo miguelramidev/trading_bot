@@ -11,4 +11,6 @@ export {
   type RiskRejectionCode,
   type SignalPlan,
   type StrategyRejectionCode,
+  type TrendAdviseInput,
+  type TrendSignalPlan,
 } from './advise.js';

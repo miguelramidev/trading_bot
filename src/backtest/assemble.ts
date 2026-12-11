@@ -70,8 +70,8 @@ export function historyRange(from: number, to: number, historyCandles: number, h
   };
 }
 
-/** Lectura de tendencia diaria de cada vela de 1d; `sin_datos` donde `dailyTrendSeries` aún no tiene canal completo. */
-function dailyReadings(candles1d: readonly Candle[], starts1d: readonly number[], trendConfig: TrendConfig): DailyTrendReading[] {
+/** Lectura de tendencia diaria de cada vela de 1d (la usa también el motor intradía); `sin_datos` donde `dailyTrendSeries` aún no tiene canal completo. */
+export function dailyReadings(candles1d: readonly Candle[], starts1d: readonly number[], trendConfig: TrendConfig): DailyTrendReading[] {
   return dailyTrendSeries(candles1d, trendConfig).map((trend, i) => {
     const contiguous = i - (starts1d[i] ?? 0) + 1;
     return contiguous <= trendConfig.donchianPeriod ? 'sin_datos' : trend;

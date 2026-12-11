@@ -20,3 +20,4 @@ export {
   type SummaryContext,
 } from './rules.js';
 export { summarizeBreakoutPlan } from './summarize-breakout.js';
+export { summarizeTrendPlan } from './summarize-trend.js';

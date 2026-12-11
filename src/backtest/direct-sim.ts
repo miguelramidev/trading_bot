@@ -2,7 +2,9 @@
 // Reglas pesimistas, las de TB-16: una orden límite solo se llena si el precio la atraviesa (o la vela abre ya más allá:
 // se llena en la apertura con deslizamiento); la orden vence en la vela `validUntil` y se cancela si una vela abre en el
 // stop o más allá antes del llenado; el stop sale a mercado (taker + deslizamiento); el TP es una
-// orden límite (maker) que solo se llena si el precio la atraviesa; si en una vela caben el stop y el TP, gana el
+// orden límite (maker) que solo se llena si el precio la atraviesa (con `takeProfitOrder: 'market'` es taker y sale al tocarlo,
+// al precio del objetivo con deslizamiento, también si la vela abre más allá); la entrada puede ser a mercado (apertura de
+// la vela con deslizamiento y comisión taker); si en una vela caben el stop y el TP, gana el
 // stop; si la vela abre más allá del stop se sale en la apertura; en la vela del llenado el TP no se evalúa; si el
 // precio llega a la liquidación, la pérdida bruta se corta en el margen (como el DCA).
 // Funciones puras: sin red, base, reloj ni logs. Una decisión en la vela t solo usa datos hasta t.
@@ -78,6 +80,7 @@ function buildPosition(order: DirectOrder, fill: EntryFill, candle: SimCandle): 
     entryPrice: fill.price,
     stopPrice: signal.stopPrice,
     takeProfitPrice: signal.takeProfitPrice,
+    takeProfitOrder: signal.takeProfitOrder,
     quantity: order.quantity,
     feesUsdt: feeUsdt(fill.price, order.quantity, fill.feeRate),
     fundingUsdt: 0,
@@ -89,12 +92,17 @@ function buildPosition(order: DirectOrder, fill: EntryFill, candle: SimCandle): 
 
 /**
  * Pone la orden ya dimensionada en `candle` (la vela siguiente a la decisión). Si la vela abre en el stop o más allá, la orden
- * se cancela sin abrir nada (`gap_through_stop`). Si no, la límite se evalúa en esta misma vela: si se llena devuelve `open`,
+ * se cancela sin abrir nada (`gap_through_stop`). Si la entrada es a mercado, se llena a la apertura con deslizamiento y comisión
+ * taker (nunca queda `pending`; `validUntil` no se usa). Si no, la límite se evalúa en esta misma vela: si se llena devuelve `open`,
  * si no `pending`. La vela de apertura la evalúa después `stepDirect` (el stop cuenta, el TP no), igual que en el DCA.
  */
 export function openDirect(order: DirectOrder, candle: SimCandle, costs: Costs): DirectOpenResult {
   const { signal } = order;
   if (opensThroughStop(signal.side, signal.stopPrice, candle)) return { status: 'cancelled', code: 'gap_through_stop' };
+  if (signal.entry.type === 'market') {
+    const price = marketFillPrice(entryAction(signal.side), candle.open, costs.slippageRate);
+    return { status: 'open', position: buildPosition(order, { price, feeRate: costs.takerFeeRate }, candle) };
+  }
   const placed: DirectPendingOrder = { ...order, placedAt: candle.openTime };
   const fill = limitEntryFill(signal.side, signal.entry.price, candle, costs);
   if (fill) return { status: 'open', position: buildPosition(placed, fill, candle) };
@@ -110,6 +118,7 @@ export function stepDirectPending(order: DirectPendingOrder, candle: SimCandle, 
   if (candle.openTime >= order.validUntil) return { status: 'expired' };
   const { signal } = order;
   if (opensThroughStop(signal.side, signal.stopPrice, candle)) return { status: 'cancelled', code: 'gap_through_stop' };
+  if (signal.entry.type === 'market') throw new Error('una entrada a mercado no queda pendiente');
   const fill = limitEntryFill(signal.side, signal.entry.price, candle, costs);
   if (!fill) return { status: 'pending', order };
   return { status: 'open', position: buildPosition(order, fill, candle) };
@@ -159,8 +168,10 @@ function marketExit(position: DirectPosition, price: number, costs: Costs): numb
 
 /**
  * Simula una vela de 1h. En orden: stop (si la vela abre más allá del stop, sale en la apertura; si no, en el stop;
- * siempre a mercado con deslizamiento y gana sobre el TP) y TP (con `high > TP` en un largo, `low < TP` en un corto,
- * comisión maker) solo si la posición no se abrió en esta vela.
+ * siempre a mercado con deslizamiento y gana sobre el TP) y TP solo si la posición no se abrió en esta vela. TP límite: se
+ * llena si el precio lo atraviesa (`high > TP` en un largo, `low < TP` en un corto), al precio del TP y con comisión maker.
+ * TP a mercado: dispara al tocarlo (`high >= TP`, `low <= TP`) y sale al precio del TP con deslizamiento y comisión taker,
+ * también si la vela abre más allá (sin la mejora de la apertura).
  */
 export function stepDirect(
   position: DirectPosition,
@@ -178,6 +189,10 @@ export function stepDirect(
     return { closed: closePosition(position, exitPrice, costs.takerFeeRate, 'stop', closedAt) };
   }
   const openedThisCandle = position.openedAt === candle.openTime;
+  if (!openedThisCandle && position.takeProfitOrder === 'market' && dir * (favorable - position.takeProfitPrice) >= 0) {
+    const exitPrice = marketExit(position, position.takeProfitPrice, costs);
+    return { closed: closePosition(position, exitPrice, costs.takerFeeRate, 'take_profit', closedAt) };
+  }
   if (!openedThisCandle && dir * (favorable - position.takeProfitPrice) > 0) {
     return { closed: closePosition(position, position.takeProfitPrice, costs.makerFeeRate, 'take_profit', closedAt) };
   }

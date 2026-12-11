@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { StudyConfigs } from './study.js';
 
 /** Estrategias que se cuentan. */
-const STRATEGIES = ['grid', 'dca', 'breakout'] as const;
+const STRATEGIES = ['grid', 'dca', 'breakout', 'trend'] as const;
 type CountedStrategy = (typeof STRATEGIES)[number];
 
 const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -28,8 +28,8 @@ const variantRecordSchema = z.strictObject({
 export type VariantRecord = z.infer<typeof variantRecordSchema>;
 
 /** Variantes probadas por estrategia en los períodos que se superponen con el pedido. */
-/** `breakout` solo aparece si se pidió en la consulta (así el conteo de Grid y DCA no cambia). */
-export type VariantCount = Record<'grid' | 'dca', number> & { breakout?: number };
+/** `breakout` y `trend` solo aparecen si se pidieron en la consulta (así el conteo de Grid y DCA no cambia). */
+export type VariantCount = Record<'grid' | 'dca', number> & { breakout?: number; trend?: number };
 
 /** Estrategias y período (AAAA-MM-DD, inclusive) del que se quiere el conteo. */
 export interface VariantQuery {
@@ -70,7 +70,7 @@ export function variantLine(record: VariantRecord): string {
  * `[from, to]` (superposición inclusive: compartir un solo día cuenta). Las estrategias no pedidas quedan en 0.
  */
 export function countVariants(records: readonly VariantRecord[], query: VariantQuery): VariantCount {
-  const counts: VariantCount = { grid: 0, dca: 0, ...(query.strategies.includes('breakout') ? { breakout: 0 } : {}) };
+  const counts: VariantCount = { grid: 0, dca: 0, ...(query.strategies.includes('breakout') ? { breakout: 0 } : {}), ...(query.strategies.includes('trend') ? { trend: 0 } : {}) };
   for (const record of records) {
     if (record.from > query.to || query.from > record.to) continue;
     for (const strategy of query.strategies) counts[strategy] = (counts[strategy] ?? 0) + (record.tried[strategy] ?? 0);
@@ -116,4 +116,26 @@ export function variantRecordOf(run: VariantRun, configs: StudyConfigs, at: numb
     params['breakoutTimeframe'] = configs.breakout.timeframe;
   }
   return { at: new Date(at).toISOString(), strategies: [...run.strategies], mode: run.mode, symbols: [...run.symbols], from: run.from, to: run.to, tried, params };
+}
+
+/** La corrida de la tendencia de 1h (TB-43): un par, una variante de stop (`atr` es la A, `swing` la B) y fechas AAAA-MM-DD. */
+export interface TrendVariantRun {
+  symbol: string;
+  from: string;
+  to: string;
+  stop: 'atr' | 'swing';
+}
+
+/** Registro de una corrida de la tendencia de 1h: cuenta 1 variante de `trend`, aparte de grid, dca y breakout. */
+export function trendVariantRecordOf(run: TrendVariantRun, at: number): VariantRecord {
+  return {
+    at: new Date(at).toISOString(),
+    strategies: ['trend'],
+    mode: 'single',
+    symbols: [run.symbol],
+    from: run.from,
+    to: run.to,
+    tried: { trend: 1 },
+    params: { trendStop: run.stop, capital: 'compound' },
+  };
 }
